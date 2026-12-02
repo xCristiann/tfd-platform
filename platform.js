@@ -1,7 +1,7 @@
 const express=require('express'),session=require('cookie-session'),bcrypt=require('bcryptjs'),path=require('path'),fs=require('fs'),db=require('./db');
-const app=express();app.set('trust proxy',true);
+const ROOT=[__dirname,path.join(__dirname,'..')].find(d=>fs.existsSync(path.join(d,'views','landing.html')))||__dirname;const app=express();app.set('trust proxy',true);
 app.use(express.urlencoded({extended:false}));
-app.use(express.static(path.join(__dirname,'public'),{index:false}));
+app.use(express.static(path.join(ROOT,'public'),{index:false}));
 const SECRET=process.env.SESSION_SECRET||(process.env.NODE_ENV==='production'?'':'dev-secret');if(!SECRET)throw new Error('Lipsește SESSION_SECRET');
 app.use(async(q,r,n)=>{await db.ensure();n()});
 app.use(session({name:'tfd',keys:[SECRET],httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production',maxAge:7*864e5}));
@@ -26,7 +26,7 @@ const vids=u=>String(u||'').split(/\s+/).filter(Boolean).map(x=>`<div class="vid
 
 app.get('/',async(q,r)=>{const S=(await SUB()),cs=await qa('SELECT * FROM courses WHERE published=1 ORDER BY id');
  const h=`<div class="grid" style="width:100%">${S.on?`<div class="card" style="border-color:var(--a1)"><h3>${esc(S.title)}</h3><p>Acces la Live-urile zilnice</p><b style="font-size:28px;color:var(--a3)">${S.price>0?S.price+' '+esc(S.cur)+' / '+S.days+' zile':'Preț în curând'}</b><a class="btn" href="/abonament" style="text-align:center">Vezi abonamentul</a></div>`:''}${cs.map(c=>`<div class="card"><h3>${esc(c.title)}</h3><p>${esc(c.subtitle)}</p><b style="font-size:28px;color:var(--a3)">${priceTxt(c)}</b><a class="btn" href="/cursuri/${c.id}" style="text-align:center">Vezi cursul</a></div>`).join('')}</div>`;
- r.send(fs.readFileSync(path.join(__dirname,'views','landing.html'),'utf8').replace('<!--COURSES-->',h))});
+ r.send(fs.readFileSync(path.join(ROOT,'views','landing.html'),'utf8').replace('<!--COURSES-->',h))});
 // AUTH
 app.get('/register',async(q,r)=>r.send(page(q,'Cont nou',`<h1>Cont nou</h1>${q.query.e?`<p class=err>${esc(q.query.e)}</p>`:''}<form method=post class=f><input name=name placeholder="Nume" required><input name=email type=email placeholder="Email" required><input name=pass type=password minlength=8 placeholder="Parolă (min. 8)" required><button>Creează cont</button></form>`)));
 app.post('/register',async(q,r)=>{const e=String(q.body.email||'').trim().toLowerCase(),p=String(q.body.pass||'');
@@ -90,5 +90,5 @@ app.post('/admin/abonament',need,adm,async(q,r)=>{await setS('sub_enabled',q.bod
 app.post('/admin/client/:id/abonament',need,adm,async(q,r)=>{const d=+q.body.days;if(d>0){const u=await q1('SELECT sub_until FROM users WHERE id=?',q.params.id),b=u&&subActive(u)?pd(u.sub_until):new Date();b.setDate(b.getDate()+d);await run('UPDATE users SET sub_until=? WHERE id=?',ts(b),q.params.id)}else await run('UPDATE users SET sub_until=NULL WHERE id=?',q.params.id);r.redirect('/admin/client/'+q.params.id)});
 app.get('/admin/live',need,adm,async(q,r)=>r.send(page(q,'Live admin',`${anav}<h1>Setări Live</h1><form method=post class=f><label><input type=checkbox name=is_live ${await getS('is_live')==='1'?'checked':''}> Suntem LIVE acum</label><input name=live_embed placeholder="Link embed (YouTube live / Vimeo / alt player)" value="${esc(await getS('live_embed'))}"><input name=live_schedule placeholder="Program, ex. Luni–Vineri 10:00" value="${esc(await getS('live_schedule'))}"><button>Salvează</button></form>`)));
 app.post('/admin/live',need,adm,async(q,r)=>{await setS('is_live',q.body.is_live?'1':'0');await setS('live_embed',q.body.live_embed||'');await setS('live_schedule',q.body.live_schedule||'');r.redirect('/admin/live')});
-if(!process.env.VERCEL)app.listen(process.env.PORT||3000,()=>console.log('http://localhost:'+(process.env.PORT||3000)));
+app.get('/health',async(q,r)=>{const o={databaseUrl:!!process.env.DATABASE_URL,sessionSecret:!!process.env.SESSION_SECRET,views:fs.existsSync(path.join(ROOT,'views','landing.html')),css:fs.existsSync(path.join(ROOT,'public','app.css')),root:ROOT,db:'ok'};try{await db.ensure();await q1('SELECT 1 x')}catch(e){o.db='eroare: '+String(e&&e.message||e).split('\n')[0]}r.json(o)});app.use((e,q,r,n)=>{console.error('SERVER ERROR:',e);if(r.headersSent)return n(e);const m=String(e&&e.message||e);r.status(500).send(page(q,'Eroare',q.query.debug==='1'?`<h1>Eroare server</h1><p class=err>${esc(m)}</p><pre style="white-space:pre-wrap;font-size:12px">${esc(String(e&&e.stack||e).slice(0,4000))}</pre>`:'<h1>A aparut o eroare</h1><p>Reincearca in cateva minute.</p>'))});if(!process.env.VERCEL)app.listen(process.env.PORT||3000,()=>console.log('http://localhost:'+(process.env.PORT||3000)));
 module.exports=app;
