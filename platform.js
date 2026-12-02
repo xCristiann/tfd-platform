@@ -121,22 +121,32 @@ app.get('/live',need,async(q,r)=>{
   r.send(page(q,'Live',`<h1>Live zilnic ${on?`<span class='rec'>● LIVE ACUM</span>`:''}</h1><p class='mut'>Program: ${esc(await getS('live_schedule'))}</p><div class='vid'>${on&&e?embed(e):`<div class='off'>Nu suntem live acum. Revino la ora programată.</div>`}</div>`))});
 const badge=s=>s==='activ'?`<b style='color:var(--a3)'>ACTIV</b>`:s==='inchis'?`<b class='mut'>ÎNCHIS</b>`:`<b style='color:var(--a1)'>${esc(String(s||'').toUpperCase())}</b>`;
 const sigRow=s=>[`<b>${esc(s.pair||'-')}</b>`,esc(s.direction||'-'),esc(s.entry||'-'),esc(s.sl||'-'),esc([s.tp1,s.tp2,s.tp3].filter(Boolean).join(' / ')||'-'),badge(s.status),esc(String(s.created_at||'').slice(0,16)),esc([s.result,s.note].filter(Boolean).join(' · '))];
+const planName=(S,P)=>esc(S[P.t]||(P.k==='gold'?'Dow Jones Gold':'Dow Jones Platinum'));
+const planCard=(S,P)=>`<div class='card'><h3>${planName(S,P)}</h3><p class='mut'>${esc(S[P.x]||'')}</p><b class='pr'>${esc(S[P.p]||'0')} ${esc(S.sig_currency||'EUR')} / ${esc(S[P.d]||'30')} zile</b><a class='btn' href='/semnale/${P.k}' style='text-align:center'>Vezi semnalele</a></div>`;
 app.get('/semnale',async(q,r)=>{
-  const S=await SETS(),u=q.user;
+  const S=await SETS();
   let b=`<h1>Semnale</h1><div class='txt'>${esc(S.sig_intro)}</div>`;
   if(S.sig_enabled!=='1')return r.send(page(q,'Semnale',b+`<p class='mut'>Semnalele sunt oprite momentan.</p>`));
-  for(const P of PLANS){
-    const act=!!(u&&(isAdm(u)||UPT(u[P.f])>Date.now()));
-    b+=`<h2>${esc(S[P.t]||P.k)}</h2><p class='mut'>${esc(S[P.x]||'')}</p>`;
-    if(act){
-      const ss=await qa(`SELECT * FROM signals WHERE plan=? AND published=1 ORDER BY id DESC LIMIT 100`,P.k);
-      b+=ss.length?tbl(['Pereche','Direcție','Intrare','SL','Ținte','Stare','Publicat','Rezultat'],ss.map(sigRow)):`<p class='mut'>Niciun semnal publicat încă.</p>`;
-      if(u&&UPT(u[P.f])>Date.now())b+=`<p class='mut'>Acces activ până la ${esc(u[P.f])} UTC.</p>`;
-    }else{
-      b+=`<div class='card'><b class='pr'>${esc(S[P.p]||'0')} ${esc(S.sig_currency||'EUR')} / ${esc(S[P.d]||'30')} zile</b><p>Abonează-te ca să vezi semnalele pe ${esc(S[P.t]||P.k)} imediat ce apar.</p><form method=post action='/semnale/${P.k}/cumpara'><button class='btn'>Abonează-te</button></form>${u?``:`<p class='mut'>Trebuie să ai cont. <a href='/login'>Intră</a>.</p>`}</div>`;
-    }
-  }
+  b+=`<div class='grid' style='width:100%'>${PLANS.map(P=>planCard(S,P)).join('')}</div><p class='mut'>Ai deja abonament? Intră în cont și deschide planul tău.</p>`;
   r.send(page(q,'Semnale',b));
+});
+app.get('/semnale/:plan',async(q,r)=>{
+  const P=PLANS.find(x=>x.k===String(q.params.plan));if(!P)return r.sendStatus(404);
+  const S=await SETS(),u=q.user;
+  const act=!!(u&&(isAdm(u)||UPT(u[P.f])>Date.now()));
+  let b=`<h1>${planName(S,P)}</h1><p class='mut'>${esc(S[P.x]||'')}</p>`;
+  if(S.sig_enabled!=='1')return r.send(page(q,'Semnale',b+`<p class='mut'>Semnalele sunt oprite momentan.</p>`));
+  if(act){
+    b+=`<p class='mut'>Abonament activ până la ${esc(u[P.f])} UTC.</p>`;
+    const ss=await qa(`SELECT * FROM signals WHERE plan=? AND published=1 ORDER BY id DESC LIMIT 100`,P.k);
+    b+=ss.length?tbl(['Pereche','Direcție','Intrare','SL','Ținte','Stare','Publicat','Rezultat'],ss.map(sigRow)):`<p class='mut'>Niciun semnal publicat încă.</p>`;
+  }else{
+    b+=`<div class='card' style='max-width:520px;margin:20px 0'><b class='pr'>${esc(S[P.p]||'0')} ${esc(S.sig_currency||'EUR')} / ${esc(S[P.d]||'30')} zile</b><p>Abonează-te ca să vezi semnalele pe ${planName(S,P)} imediat ce apar.</p>`;
+    b+=u?`<form method=post action='/semnale/${P.k}/cumpara'><button class='btn'>Abonează-te</button></form>`:`<p class='mut'><a href='/login'>Intră în cont</a> sau <a href='/register'>creează cont</a> ca să te abonezi.</p>`;
+    b+=`</div>`;
+  }
+  b+=`<p><a class='btn' href='/semnale'>Vezi toate planurile</a></p>`;
+  r.send(page(q,'Semnale - '+(S[P.t]||P.k),b));
 });
 app.post('/semnale/:plan/cumpara',need,async(q,r)=>{
   const P=PLANS.find(x=>x.k===q.params.plan);if(!P)return r.sendStatus(404);
@@ -151,7 +161,7 @@ app.get('/abonament',async(q,r)=>r.redirect('/semnale'));
 app.get('/chat',need,async(q,r)=>{
   const ms=await qa(`SELECT m.*,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 ORDER BY m.id DESC LIMIT 120`);
   const list=ms.reverse().map(m=>`<div class='card' style='padding:16px'><p class='mut' style='font-size:14px'>${esc(m.name||m.email||'Client')} · ${esc(String(m.created_at||'').slice(0,16))} UTC</p><div style='white-space:pre-wrap'>${esc(m.body)}</div>${isAdm(q.user)?`<form method=post action='/admin/chat/${m.id}/sterge' onsubmit='return confirm(\"Ștergi mesajul?\")'><button class='btn danger'>Șterge</button></form>`:''}</div>`).join('')||`<p class='mut'>Niciun mesaj încă. Scrie primul.</p>`;
-  r.send(page(q,'Chat',`<h1>Chat clienți</h1>${muted(q.user)?`<p class='err'>Ai chat-ul oprit temporar de admin. Poți citi, dar nu scrie.</p>`:''}<form method=post action='/chat' class='f'><textarea name='body' maxlength='1000' placeholder='Scrie un mesaj…' required></textarea><button ${muted(q.user)?'disabled':''}>Trimite</button></form><div class='grid' style='grid-template-columns:1fr;gap:12px'>${list}</div><script>setInterval(function(){var t=document.querySelector('textarea[name=body]');if(!t||(!t.value&&document.activeElement!==t))location.reload()},20000)</script>`))});
+  r.send(page(q,'Chat',`<h1>Chat clienți</h1><p class='mut'>Chat general: toți clienții înregistrați văd și scriu aici.</p>${muted(q.user)?`<p class='err'>Ai chat-ul oprit temporar de admin. Poți citi, dar nu scrie.</p>`:''}<form method=post action='/chat' class='f'><textarea name='body' maxlength='1000' placeholder='Scrie un mesaj…' required></textarea><button ${muted(q.user)?'disabled':''}>Trimite</button></form><div class='grid' style='grid-template-columns:1fr;gap:12px'>${list}</div><script>setInterval(function(){var t=document.querySelector('textarea[name=body]');if(!t||(!t.value&&document.activeElement!==t))location.reload()},20000)</script>`))});
 app.post('/chat',need,async(q,r)=>{
   if(muted(q.user))return r.redirect('/chat');
   const b=String(q.body.body||'').trim().slice(0,1000);if(b)await ins(`INSERT INTO messages(user_id,body,created_at) VALUES(?,?,?)`,q.user.id,b,ts());
