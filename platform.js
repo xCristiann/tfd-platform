@@ -158,10 +158,79 @@ app.post('/semnale/:plan/cumpara',need,async(q,r)=>{
   r.redirect('/semnale');
 });
 app.get('/abonament',async(q,r)=>r.redirect('/semnale'));
+const chatEmojis='😀 😁 😂 🤣 😊 😍 😘 😎 🤔 😅 👍 👎 👏 🙏 💪 🔥 💯 ✅ 🎯 📈 📉 💰 🚀 ⏰ ⭐ ❤️ ⚡ 🥂 🍀 😉 😮 😢 😡 🤝';
 app.get('/chat',need,async(q,r)=>{
-  const ms=await qa(`SELECT m.*,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 ORDER BY m.id DESC LIMIT 120`);
-  const list=ms.reverse().map(m=>`<div class='card' style='padding:16px'><p class='mut' style='font-size:14px'>${esc(m.name||m.email||'Client')} · ${esc(String(m.created_at||'').slice(0,16))} UTC</p><div style='white-space:pre-wrap'>${esc(m.body)}</div>${isAdm(q.user)?`<form method=post action='/admin/chat/${m.id}/sterge' onsubmit='return confirm(\"Ștergi mesajul?\")'><button class='btn danger'>Șterge</button></form>`:''}</div>`).join('')||`<p class='mut'>Niciun mesaj încă. Scrie primul.</p>`;
-  r.send(page(q,'Chat',`<h1>Chat clienți</h1><p class='mut'>Chat general: toți clienții înregistrați văd și scriu aici.</p>${muted(q.user)?`<p class='err'>Ai chat-ul oprit temporar de admin. Poți citi, dar nu scrie.</p>`:''}<form method=post action='/chat' class='f'><textarea name='body' maxlength='1000' placeholder='Scrie un mesaj…' required></textarea><button ${muted(q.user)?'disabled':''}>Trimite</button></form><div class='grid' style='grid-template-columns:1fr;gap:12px'>${list}</div><script>setInterval(function(){var t=document.querySelector('textarea[name=body]');if(!t||(!t.value&&document.activeElement!==t))location.reload()},20000)</script>`))});
+  const ms=await qa(`SELECT m.id,m.body,m.created_at,m.user_id,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 ORDER BY m.id DESC LIMIT 200`);
+  const rows=ms.reverse();
+  const bubbles=rows.map(m=>{
+    const me=m.user_id===q.user.id;
+    const name=me?'Tu':esc(m.name||m.email||'Client');
+    const t=esc(String(m.created_at||'').slice(11,16));
+    return `<div class='cm${me?' me':''}><div class='cm-name'>${name}<span class='cm-t'>${t}</span></div><div class='cm-b'>${esc(m.body)}</div></div>`;
+  }).join('');
+  const list=bubbles||`<p class='cm-empty'>Niciun mesaj încă. Scrie primul!</p>`;
+  const emo=chatEmojis.split(' ').map(e=>`<button type='button'>${e}</button>`).join('');
+  const css=`<style>
+.tc{max-width:900px;margin:18px auto;border:1px solid var(--line,#3E1920);border-radius:18px;background:var(--card,#170B0E);overflow:hidden}
+.tc-head{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--line,#3E1920);font-weight:600}
+.tc-dot{width:9px;height:9px;border-radius:50%;background:#45d483;display:inline-block;box-shadow:0 0 10px #45d483}
+.tc-n{margin-left:auto;font-weight:400;font-size:13px;color:var(--muted,#D2ABB0)}
+.tc-body{height:56vh;min-height:320px;overflow-y:auto;padding:18px 16px;display:flex;flex-direction:column;gap:12px;background:radial-gradient(1200px 300px at 50% -100px,rgba(255,90,95,.07),transparent)}
+.cm{max-width:78%;display:flex;flex-direction:column;align-self:flex-start}
+.cm.me{align-self:flex-end;align-items:flex-end}
+.cm-name{font-size:12px;color:var(--muted,#D2ABB0);margin:0 6px 5px;display:flex;gap:8px}
+.cm-t{opacity:.65}
+.cm-b{padding:11px 15px;border-radius:16px 16px 16px 5px;background:var(--bg2,#220B10);border:1px solid var(--line,#3E1920);white-space:pre-wrap;word-break:break-word;line-height:1.45}
+.cm.me .cm-b{background:linear-gradient(135deg,#FF5A5F,#FF8A5B);color:#fff;border:none;border-radius:16px 16px 5px 16px}
+.cm-empty{text-align:center;color:var(--muted,#D2ABB0);padding:50px 10px}
+.tc-form{display:flex;gap:8px;align-items:flex-end;padding:12px;border-top:1px solid var(--line,#3E1920);position:relative}
+.tc-form textarea{flex:1;margin:0;min-height:46px;max-height:140px;resize:none;border-radius:14px}
+.tc-form .send{width:auto;padding:0 22px;height:46px;border-radius:14px}
+.tc-emoji{position:relative}
+.tc-emoji>button{width:46px;height:46px;font-size:21px;line-height:1;background:transparent;border:1px solid var(--line,#3E1920);border-radius:14px;cursor:pointer;padding:0}
+.tc-pop{display:none;position:absolute;bottom:58px;left:0;background:var(--card,#170B0E);border:1px solid var(--line,#3E1920);border-radius:14px;padding:8px;width:272px;flex-wrap:wrap;gap:2px;z-index:20;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.tc-pop.on{display:flex}
+.tc-pop button{background:transparent;border:none;font-size:20px;line-height:1;cursor:pointer;width:38px;height:38px;border-radius:9px;padding:0}
+.tc-pop button:hover{background:var(--bg2,#220B10)}
+</style>`;
+  const body=`
+${css}
+<h1>Chat clienți</h1>
+<p class='mut'>Chat general: toți clienții înregistrați văd și scriu aici.</p>
+${muted(q.user)?`<p class='err'>Ai chat-ul oprit temporar de admin. Poți citi, dar nu scrie.</p>`:``}
+<div class='tc'>
+  <div class='tc-head'><span class='tc-dot'></span> Chat general<span class='tc-n'>${rows.length} mesaje</span></div>
+  <div class='tc-body' id='tcbody'>${list}</div>
+  ${muted(q.user)?``:`<form id='tcform' method='post' action='/chat' class='tc-form'>
+    <div class='tc-emoji'><button type='button' id='tcebtn' title='Emoji'>😊</button><div class='tc-pop' id='tcpop'>${emo}</div></div>
+    <textarea name='body' id='tcin' maxlength='1000' placeholder='Scrie un mesaj…' required></textarea>
+    <button class='send' type='submit'>Trimite</button>
+  </form>`}
+</div>
+<script>
+(function(){
+  var b=document.getElementById('tcbody');if(!b)return;
+  b.scrollTop=b.scrollHeight;
+  var t=document.getElementById('tcin'),f=document.getElementById('tcform');
+  var p=document.getElementById('tcpop'),e=document.getElementById('tcebtn');
+  if(e&&p){
+    e.addEventListener('click',function(ev){ev.preventDefault();p.classList.toggle('on')});
+    Array.prototype.forEach.call(p.querySelectorAll('button'),function(x){
+      x.addEventListener('click',function(ev){ev.preventDefault();if(t){t.value+=x.textContent;t.focus()}p.classList.remove('on')});
+    });
+  }
+  if(t&&f){
+    t.addEventListener('keydown',function(ev){if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();if(t.value.trim())f.submit()}});
+  }
+  setInterval(function(){
+    if(t&&document.activeElement===t&&t.value)return;
+    var near=b.scrollHeight-b.scrollTop-b.clientHeight<120;
+    if(near)location.reload();
+  },20000);
+})();
+</script>`;
+  r.send(page(q,'Chat',body));
+});
 app.post('/chat',need,async(q,r)=>{
   if(muted(q.user))return r.redirect('/chat');
   const b=String(q.body.body||'').trim().slice(0,1000);if(b)await ins(`INSERT INTO messages(user_id,body,created_at) VALUES(?,?,?)`,q.user.id,b,ts());
