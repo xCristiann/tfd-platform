@@ -159,30 +159,50 @@ app.post('/semnale/:plan/cumpara',need,async(q,r)=>{
 });
 app.get('/abonament',async(q,r)=>r.redirect('/semnale'));
 const chatEmojis='😀 😁 😂 🤣 😊 😍 😘 😎 🤔 😅 👍 👎 👏 🙏 💪 🔥 💯 ✅ 🎯 📈 📉 💰 🚀 ⏰ ⭐ ❤️ ⚡ 🥂 🍀 😉 😮 😢 😡 🤝';
+const chatRanks=u=>{
+  const b=[];
+  if(u.role==='admin')b.push({t:'Admin',c:'#FF5A5F'});
+  if(u.sig_platinum_until&&UPT(u.sig_platinum_until)>Date.now())b.push({t:'Semnale Platinum',c:'#CFE3FF'});
+  if(u.sig_gold_until&&UPT(u.sig_gold_until)>Date.now())b.push({t:'Semnale Gold',c:'#FFC857'});
+  const tt=String(u.titles||'');
+  if(/platinum/i.test(tt))b.push({t:'Platinum',c:'#CFE3FF'});
+  if(/gold/i.test(tt))b.push({t:'Gold',c:'#FFC857'});
+  if(!b.length)b.push({t:'Membru',c:'#D2ABB0'});
+  return b;
+};
+const chatScore=u=>{const r=chatRanks(u).map(b=>b.t);return (r.includes('Admin')?8:0)+(r.includes('Semnale Platinum')?4:0)+(r.includes('Platinum')?2:0)+(r.includes('Semnale Gold')?2:0)+(r.includes('Gold')?1:0)};
 app.get('/chat',need,async(q,r)=>{
-  const ms=await qa(`SELECT m.id,m.body,m.created_at,m.user_id,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 ORDER BY m.id DESC LIMIT 200`);
-  const rows=ms.reverse();
+  const us=await qa(`SELECT u.id,u.name,u.email,u.role,u.sig_gold_until,u.sig_platinum_until,u.muted_until,(SELECT string_agg(c.title,'|') FROM access a JOIN courses c ON c.id=a.course_id WHERE a.user_id=u.id) titles FROM users u ORDER BY u.id`);
+  const byId={};us.forEach(u=>byId[u.id]=u);
+  const rows=(await qa(`SELECT m.id,m.body,m.created_at,m.user_id FROM messages m WHERE m.deleted=0 ORDER BY m.id DESC LIMIT 200`)).reverse();
   const bubbles=rows.map(m=>{
-    const me=m.user_id===q.user.id;
-    const name=me?'Tu':esc(m.name||m.email||'Client');
-    const t=esc(String(m.created_at||'').slice(11,16));
-    return `<div class='cm${me?' me':''}><div class='cm-name'>${name}<span class='cm-t'>${t}</span></div><div class='cm-b'>${esc(m.body)}</div></div>`;
+    const me=m.user_id===q.user.id,u=byId[m.user_id]||{};
+    const rk=chatRanks(u)[0];
+    return `<div class='cm${me?' me':''}'><div class='cm-name'><b style='color:${rk.c}'>${me?'Tu':esc(u.name||u.email||'Client')}</b><span class='bd' style='color:${rk.c};border-color:${rk.c}'>${rk.t}</span><span class='cm-t'>${esc(String(m.created_at||'').slice(11,16))}</span>${isAdm(q.user)?`<form method='post' action='/admin/chat/${m.id}/sterge' onsubmit='return confirm("Ștergi mesajul?")'><button class='cm-del'>șterge</button></form>`:''}</div><div class='cm-b'>${esc(m.body)}</div></div>`;
   }).join('');
   const list=bubbles||`<p class='cm-empty'>Niciun mesaj încă. Scrie primul!</p>`;
+  const sorted=us.slice().sort((a,b)=>chatScore(b)-chatScore(a)||String(a.name||a.email).localeCompare(String(b.name||b.email)));
+  const side=sorted.map(u=>{
+    const rl=chatRanks(u);
+    return `<div class='usr'><span class='udot' style='background:${rl[0].c}'></span><div class='un'><b style='color:${rl[0].c}'>${esc(u.name||u.email||'Client')}</b><div class='ub'>${rl.map(b=>`<span class='bd' style='color:${b.c};border-color:${b.c}'>${b.t}</span>`).join('')}</div></div></div>`;
+  }).join('');
   const emo=chatEmojis.split(' ').map(e=>`<button type='button'>${e}</button>`).join('');
   const css=`<style>
-.tc{max-width:900px;margin:18px auto;border:1px solid var(--line,#3E1920);border-radius:18px;background:var(--card,#170B0E);overflow:hidden}
+.tc{display:grid;grid-template-columns:1fr 270px;max-width:1080px;margin:18px auto;border:1px solid var(--line,#3E1920);border-radius:18px;background:var(--card,#170B0E);overflow:hidden}
+.tc-main{display:flex;flex-direction:column;min-width:0}
 .tc-head{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--line,#3E1920);font-weight:600}
 .tc-dot{width:9px;height:9px;border-radius:50%;background:#45d483;display:inline-block;box-shadow:0 0 10px #45d483}
 .tc-n{margin-left:auto;font-weight:400;font-size:13px;color:var(--muted,#D2ABB0)}
 .tc-body{height:56vh;min-height:320px;overflow-y:auto;padding:18px 16px;display:flex;flex-direction:column;gap:12px;background:radial-gradient(1200px 300px at 50% -100px,rgba(255,90,95,.07),transparent)}
-.cm{max-width:78%;display:flex;flex-direction:column;align-self:flex-start}
+.cm{max-width:80%;display:flex;flex-direction:column;align-self:flex-start}
 .cm.me{align-self:flex-end;align-items:flex-end}
-.cm-name{font-size:12px;color:var(--muted,#D2ABB0);margin:0 6px 5px;display:flex;gap:8px}
+.cm-name{font-size:12px;color:var(--muted,#D2ABB0);margin:0 6px 5px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .cm-t{opacity:.65}
+.cm-del{background:none;border:none;color:#FF5A5F;font-size:11px;cursor:pointer;padding:0;opacity:.8}
 .cm-b{padding:11px 15px;border-radius:16px 16px 16px 5px;background:var(--bg2,#220B10);border:1px solid var(--line,#3E1920);white-space:pre-wrap;word-break:break-word;line-height:1.45}
 .cm.me .cm-b{background:linear-gradient(135deg,#FF5A5F,#FF8A5B);color:#fff;border:none;border-radius:16px 16px 5px 16px}
 .cm-empty{text-align:center;color:var(--muted,#D2ABB0);padding:50px 10px}
+.bd{font-size:10px;letter-spacing:.4px;text-transform:uppercase;border:1px solid;border-radius:999px;padding:1px 7px;line-height:1.5;white-space:nowrap}
 .tc-form{display:flex;gap:8px;align-items:flex-end;padding:12px;border-top:1px solid var(--line,#3E1920);position:relative}
 .tc-form textarea{flex:1;margin:0;min-height:46px;max-height:140px;resize:none;border-radius:14px}
 .tc-form .send{width:auto;padding:0 22px;height:46px;border-radius:14px}
@@ -192,6 +212,17 @@ app.get('/chat',need,async(q,r)=>{
 .tc-pop.on{display:flex}
 .tc-pop button{background:transparent;border:none;font-size:20px;line-height:1;cursor:pointer;width:38px;height:38px;border-radius:9px;padding:0}
 .tc-pop button:hover{background:var(--bg2,#220B10)}
+.tc-side{border-left:1px solid var(--line,#3E1920);display:flex;flex-direction:column;min-width:0}
+.tc-side h4{margin:0;padding:13px 14px;border-bottom:1px solid var(--line,#3E1920);font-size:14px;display:flex}
+.tc-side h4 span{margin-left:auto;color:var(--muted,#D2ABB0);font-weight:400}
+.tc-users{overflow-y:auto;max-height:56vh;padding:8px}
+.usr{display:flex;gap:9px;align-items:flex-start;padding:8px;border-radius:10px}
+.usr:hover{background:var(--bg2,#220B10)}
+.udot{width:8px;height:8px;border-radius:50%;margin-top:5px;flex:0 0 auto}
+.un{min-width:0}
+.un b{font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ub{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+@media(max-width:820px){.tc{grid-template-columns:1fr}.tc-side{border-left:none;border-top:1px solid var(--line,#3E1920)}.tc-users{max-height:220px}}
 </style>`;
   const body=`
 ${css}
@@ -199,13 +230,19 @@ ${css}
 <p class='mut'>Chat general: toți clienții înregistrați văd și scriu aici.</p>
 ${muted(q.user)?`<p class='err'>Ai chat-ul oprit temporar de admin. Poți citi, dar nu scrie.</p>`:``}
 <div class='tc'>
-  <div class='tc-head'><span class='tc-dot'></span> Chat general<span class='tc-n'>${rows.length} mesaje</span></div>
-  <div class='tc-body' id='tcbody'>${list}</div>
-  ${muted(q.user)?``:`<form id='tcform' method='post' action='/chat' class='tc-form'>
-    <div class='tc-emoji'><button type='button' id='tcebtn' title='Emoji'>😊</button><div class='tc-pop' id='tcpop'>${emo}</div></div>
-    <textarea name='body' id='tcin' maxlength='1000' placeholder='Scrie un mesaj…' required></textarea>
-    <button class='send' type='submit'>Trimite</button>
-  </form>`}
+  <div class='tc-main'>
+    <div class='tc-head'><span class='tc-dot'></span> Chat general<span class='tc-n'>${rows.length} mesaje</span></div>
+    <div class='tc-body' id='tcbody'>${list}</div>
+    ${muted(q.user)?``:`<form id='tcform' method='post' action='/chat' class='tc-form'>
+      <div class='tc-emoji'><button type='button' id='tcebtn' title='Emoji'>😊</button><div class='tc-pop' id='tcpop'>${emo}</div></div>
+      <textarea name='body' id='tcin' maxlength='1000' placeholder='Scrie un mesaj…' required></textarea>
+      <button class='send' type='submit'>Trimite</button>
+    </form>`}
+  </div>
+  <aside class='tc-side'>
+    <h4>Membri <span>${us.length}</span></h4>
+    <div class='tc-users'>${side}</div>
+  </aside>
 </div>
 <script>
 (function(){
