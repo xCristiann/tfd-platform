@@ -3,7 +3,7 @@ const ROOT=[__dirname,path.join(__dirname,'..')].find(d=>fs.existsSync(path.join
 const app=express();app.set('trust proxy',true);
 app.use(express.urlencoded({extended:false}));
 app.use(express.static(path.join(ROOT,'public'),{index:false}));
-const SECRET=process.env.SESSION_SECRET||(process.env.NODE_ENV==='production'?'':'dev-secret');if(!SECRET)throw new Error('Lipsește SESSION_SECRET');
+const SECRETS=String(process.env.SESSION_SECRET||'').split(',').map(x=>x.trim()).filter(Boolean);if(!SECRETS.length){if(process.env.NODE_ENV==='production')throw new Error('Lipsește SESSION_SECRET');SECRETS.push('dev-secret')}
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const A=a=>a.map(x=>x===undefined?null:x);
 const qa=async(s,...a)=>(await db.query(s,A(a))).rows;
@@ -45,7 +45,9 @@ async function migrate(){
 let PR=null;
 const prep=()=>PR||(PR=(async()=>{await db.ensure();await migrate();})().catch(e=>{PR=null;console.error('Migrare:',e);throw e}));
 app.use(async(q,r,n)=>{try{await prep();n()}catch(e){n(e)}});
-app.use(session({name:'tfd',keys:[SECRET],httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production',maxAge:7*864e5}));
+const tfdSes=d=>session({name:'tfd_sess',keys:SECRETS,httpOnly:true,sameSite:'lax',secure:false,path:'/',maxAge:7*864e5,domain:d});
+const SES_LOCAL=tfdSes(undefined),SES_MAIN=tfdSes('.thefundeddiaries.com');
+app.use((q,r,n)=>{const h=String(q.headers['x-forwarded-host']||q.headers.host||'').toLowerCase();return /(^|\.)thefundeddiaries\.com$/.test(h)?SES_MAIN(q,r,n):SES_LOCAL(q,r,n)});
 app.use(async(q,r,n)=>{q.user=q.session.uid?await q1(`SELECT * FROM users WHERE id=?`,q.session.uid):null;if(q.user&&q.user.blocked){q.session=null;q.user=null}n()});
 const isAdm=u=>!!(u&&u.role==='admin');
 const need=(q,r,n)=>q.user?n():r.redirect('/login');
@@ -59,7 +61,13 @@ const PLANS=[{k:'gold',f:'sig_gold_until',t:'sig_gold_title',p:'sig_gold_price',
 const embed=u=>{if(!u)return'';const m=String(u).match(/youtube\.com\/watch\?v=([\w-]+)|youtu\.be\/([\w-]+)/);if(m)u='https://www.youtube.com/embed/'+(m[1]||m[2]);if(!/^https?:\/\//.test(u))return'';return /\.(mp4|webm)(\?|$)/.test(u)?`<video controls controlsList='nodownload' src='${esc(u)}'></video>`:`<iframe src='${esc(u)}' allowfullscreen allow='autoplay;fullscreen;picture-in-picture'></iframe>`};
 const vids=u=>String(u||'').split(/\s+/).filter(Boolean).map(x=>`<div class='vid'>${embed(x)}</div>`).join('');
 const priceTxt=c=>c.price>0?esc(c.price+' '+c.currency):'Preț în curând';
-const page=(q,t,b)=>`<!doctype html><html lang='ro'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${esc(t)} · The Funded Diaries</title><link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Bebas+Neue&display=swap'><link rel='stylesheet' href='/app.css'></head><body><header class='top'><a class='brand' href='/'>The Funded Diaries</a><nav><a href='/cursuri'>Cursuri</a><a href='/semnale'>Semnale</a>${q.user?`<a href='/cont'>Cont</a><a href='/live'>Live</a><a href='/chat'>Chat</a><a href='/tickete'>Tickete</a>${isAdm(q.user)?`<a href='/admin'>Admin</a>`:''}<a href='/logout'>Ieșire</a>`:`<a href='/login'>Autentificare</a><a href='/register'>Cont nou</a>`}</nav></header><main>${b}</main></body></html>`;
+const page=(q,t,b)=>`<!doctype html><html lang='ro'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${esc(t)} · The Funded Diaries</title><link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Bebas+Neue&display=swap'><link rel='stylesheet' href='/app.css'><style>
+#tfdglow{position:fixed;inset:0;z-index:1;pointer-events:none;mix-blend-mode:screen;background:radial-gradient(520px circle at var(--mx,50%) var(--my,30%),rgba(255,90,95,.16),transparent 70%)}
+.ft{margin-top:64px;padding:34px 6vw 44px;border-top:1px solid var(--line,#3E1920);color:var(--muted,#D2ABB0);font-size:13px;line-height:1.7;display:flex;flex-direction:column;gap:10px}
+.ft nav{display:flex;gap:20px;flex-wrap:wrap}
+.ft nav a{color:var(--a1,#FF5A5F)}
+.ft .cp{opacity:.65}
+</style></head><body><div id='tfdglow' aria-hidden='true'></div><header class='top'><a class='brand' href='/'>The Funded Diaries</a><nav><a href='/cursuri'>Cursuri</a><a href='/semnale'>Semnale</a>${q.user?`<a href='/cont'>Cont</a><a href='/live'>Live</a><a href='/chat'>Chat</a><a href='/tickete'>Tickete</a>${isAdm(q.user)?`<a href='/admin'>Admin</a>`:''}<a href='/logout'>Ieșire</a>`:`<a href='/login'>Autentificare</a><a href='/register'>Cont nou</a>`}</nav></header><main>${b}</main><footer class='ft'><div>Tranzacționarea Forex și a instrumentelor cu efect de levier implică un risc ridicat de pierdere a capitalului. Conținutul platformei este exclusiv educațional și nu constituie sfat financiar, recomandare de investiții sau garanție de profit.</div><nav><a href='/termeni'>Termeni și condiții</a><a href='/termeni#disclaimer'>Disclaimer de risc</a><a href='/termeni#confidentialitate'>Confidențialitate</a><a href='/termeni#refund'>Rambursare</a><a href='/termeni#contact'>Contact</a></nav><div class='cp'>© ${new Date().getUTCFullYear()} The Funded Diaries. Toate drepturile rezervate.</div></footer><script>(function(){var r=document.documentElement;if(window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches)return;addEventListener('mousemove',function(e){r.style.setProperty('--mx',e.clientX+'px');r.style.setProperty('--my',e.clientY+'px')},{passive:true})})();</script></body></html>`;
 const tbl=(h,r)=>`<div class='tw'><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${r.map(x=>`<tr>${x.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')||`<tr><td colspan=${h.length}>Nimic încă</td></tr>`}</tbody></table></div>`;
 const anav=`<div class='sub'><a href='/admin'>Panou</a><a href='/admin/cursuri'>Cursuri</a><a href='/admin/semnale'>Semnale</a><a href='/admin/clienti'>Clienți</a><a href='/admin/chat'>Chat</a><a href='/admin/tickete'>Tickete</a><a href='/admin/live'>Live</a></div>`;
 const cardHtml=c=>`<div class='card'>${c.cover_url?`<img class='cover' src='${esc(c.cover_url)}' alt=''>`:''}<h3>${esc(c.title)}</h3><p>${esc(c.subtitle||c.description)}</p><b class='pr'>${priceTxt(c)}</b><a class='btn' href='/cursuri/${esc(c.slug||c.id)}' style='text-align:center'>Vezi cursul</a></div>`;
@@ -387,6 +395,42 @@ app.post('/admin/live',need,adm,async(q,r)=>{await setS('is_live',q.body.is_live
 const mask=s=>String(s||'').replace(/:\/\/([^:\/]+):([^@\/]+)@/,'://$1:***@');
 const hint=(m,c)=>{const g=cfg(),a=[];if(g.placeholder)a.push('Șterge parantezele pătrate [ ] din jurul parolei.');if(g.atCount>1)a.push('Parola conține @ — în șir scrie %40 în locul lui.');m=String(m||'')+' '+String(c||'');if(/password authentication failed/i.test(m))a.push('Parola din șir nu e corectă pentru user-ul '+g.user+'.');else if(/tenant\/user.*not found|Tenant or user not found/i.test(m))a.push('Ref-ul sau regiunea din șir nu corespunde proiectului. Ia șirul din Supabase → Connect → Transaction pooler.');else if(/ENOTFOUND|EAI_AGAIN/i.test(m))a.push('Host-ul din șir nu există — verifică regiunea și ref-ul.');else if(/ECONNREFUSED|ETIMEDOUT|timeout/i.test(m))a.push('Folosește pooler-ul (port 6543), nu conexiunea directă (5432).');else if(/certificate|self.signed/i.test(m))a.push('Problemă de certificat SSL.');return a.join(' ')};
 const cfg=()=>{const u=process.env.DATABASE_URL||'',o={set:!!u};if(!u)return o;try{const h=u.replace(/^postgres(ql)?:\/\//,''),at=h.lastIndexOf('@'),cred=at>0?h.slice(0,at):'',rest=at>0?h.slice(at+1):h;o.user=(cred.split(':')[0]||'').replace(/[?#].*$/,'');o.host=(rest.split('/')[0]||'');o.placeholder=/\[|\]|YOUR-DATABASE-PASSWORD/i.test(u);o.direct=/^db\.[a-z0-9]+\.supabase\.co/i.test(o.host||'');o.pooler=/pooler\.supabase\.com/i.test(o.host||'');o.atCount=(u.match(/@/g)||[]).length}catch(e){}return o};
+app.get('/termeni',(q,r)=>r.send(page(q,'Termeni și condiții',`<h1>Termeni și condiții</h1>
+<p class='mut'>Ultima actualizare: ${new Date().getUTCFullYear()}. Prin crearea unui cont și utilizarea platformei The Funded Diaries accepți termenii de mai jos.</p>
+
+<h2>1. Cine suntem</h2>
+<p>The Funded Diaries administrează această platformă de educație pentru trading. Ne poți contacta oricând la <a href='mailto:contact@thefundeddiaries.com'>contact@thefundeddiaries.com</a>.</p>
+
+<h2>2. Cont și acces</h2>
+<p>Accesul la cursuri, semnale, chat și sesiunile live se face pe baza contului personal. Datele de autentificare sunt confidențiale și nu pot fi transmise altor persoane. Ne rezervăm dreptul de a suspenda conturile care împart accesul, care încalcă regulile comunității sau care încearcă să copieze și să redistribuie materialele.</p>
+
+<h2>3. Cursuri și conținut</h2>
+<p>Cursurile (video și text), materialele auxiliare și sesiunile live sunt destinate exclusiv uzului personal al cumpărătorului. Copierea, înregistrarea, redistribuirea sau revânzarea conținutului, integral sau parțial, este interzisă. Accesul la un curs se acordă pe durată nedeterminată, atât timp cât platforma funcționează și contul este activ.</p>
+
+<h2>4. Semnale</h2>
+<p>Abonamentele la semnale (Gold și Platinum) oferă acces la ideile de tranzacționare publicate de echipă pe durata abonamentului. Semnalele sunt opinii educaționale, publicate în timp real, și nu reprezintă o recomandare personalizată de investiții. Fiecare utilizator decide singur dacă și cum execută o tranzacție și își asumă integral rezultatul.</p>
+<p>Abonamentul se activează după confirmarea plății și expiră la data afișată în cont. Nu se fac restituiri pentru perioadele neutilizate.</p>
+
+<h2 id='refund'>5. Plăți și rambursare</h2>
+<p>Prețurile afișate sunt în moneda indicată la fiecare produs și pot fi modificate pentru achizițiile viitoare. Odată ce accesul la un curs digital a fost acordat, produsul este considerat livrat, iar rambursarea nu mai este posibilă, conform legislației privind conținutul digital livrat imediat. Pentru abonamentele la semnale, poți anula reînnoirea oricând, scriind la adresa de contact.</p>
+
+<h2 id='disclaimer'>6. Disclaimer de risc</h2>
+<p><b>Tranzacționarea pe piața valutară (Forex), pe indici, criptomonede sau alte instrumente cu efect de levier implică un risc ridicat de pierdere rapidă a capitalului.</b> O parte semnificativă a conturilor retail pierde bani. Conținutul acestei platforme — cursuri, materiale, semnale, sesiuni live, discuții în chat — are caracter strict educațional și informativ.</p>
+<p>Nu oferim sfaturi de investiții personalizate, nu gestionăm fonduri și nu garantăm niciun rezultat, profit sau randament. Rezultatele din trecut nu indică rezultate viitoare. Nu tranzacționa cu bani pe care nu îți permiți să îi pierzi și consultă un specialist autorizat înainte de a lua decizii financiare.</p>
+<p>The Funded Diaries nu răspunde pentru pierderile rezultate din aplicarea informațiilor prezentate pe platformă.</p>
+
+<h2 id='confidentialitate'>7. Confidențialitate și date personale</h2>
+<p>Colectăm datele necesare funcționării contului: nume, adresă de email, parolă criptată, istoricul achizițiilor, mesajele din chat și tickete. Folosim aceste date pentru a-ți oferi accesul la produse, pentru a emite documentele de plată și pentru a te contacta legat de cont.</p>
+<p>Nu vindem și nu închiriem datele tale către terți. Datele de plată sunt procesate de procesatorul de plăți și nu sunt stocate pe serverele noastre. Poți solicita ștergerea contului și a datelor asociate scriind la adresa de contact; vom păstra doar informațiile pe care legea ne obligă să le arhivăm.</p>
+
+<h2>8. Reguli de conduită</h2>
+<p>Chat-ul și ticketele sunt spații pentru discuții civilizate. Sunt interzise limbajul abuziv, amenințările, spam-ul, reclama la servicii terțe, distribuirea de materiale protejate prin drepturi de autor și tentativele de fraudă. Încălcarea regulilor poate duce la mutarea sau blocarea contului, fără rambursare.</p>
+
+<h2>9. Modificări</h2>
+<p>Putem actualiza acești termeni pentru a reflecta schimbări legislative sau de produs. Versiunea valabilă este cea publicată pe această pagină. Continuarea utilizării platformei după o actualizare înseamnă acceptarea noilor termeni.</p>
+
+<h2 id='contact'>10. Contact</h2>
+<p>Pentru orice întrebare legată de termeni, facturare, acces sau date personale: <a href='mailto:contact@thefundeddiaries.com'>contact@thefundeddiaries.com</a>. Răspundem în maximum 48 de ore lucrătoare.</p>`)));
 app.get('/health',async(q,r)=>{const o={cfg:cfg(),views:fs.existsSync(path.join(ROOT,'views','landing.html')),css:fs.existsSync(path.join(ROOT,'public','app.css')),db:'ok'};try{await db.ensure();await q1('SELECT 1 x')}catch(e){const hm=String(e&&e.message||e).split('\n')[0];o.db='eroare: '+(e&&e.code?e.code+': ':'')+hm;o.hint=hint(hm,cfg().placeholder?'YOUR-DATABASE-PASSWORD':'')}r.json(o)});
 app.use((e,q,r,n)=>{console.error('SERVER ERROR:',e);if(r.headersSent)return n(e);const m=String(e&&e.message||e),info=JSON.stringify({cfg:cfg(),code:(e&&e.code)||'',message:m},null,1);const hh=hint(m,cfg().placeholder?'YOUR-DATABASE-PASSWORD':'');r.status(500).send(page(q,'Eroare',q.query.debug==='0'?'<h1>A aparut o eroare</h1><p>Reincearca in cateva minute.</p>':`<h1>Eroare server</h1>${hh?`<p class=hint style="font-size:19px;color:#ffc857;border-left:4px solid #ffc857;padding:10px 14px;background:#241012;border-radius:8px">${esc(hh)}</p>`:''}<p class=err>${esc(mask(m))}</p><pre class=cfg style="white-space:pre-wrap;font-size:13px;background:#1b0d10;padding:14px;border-radius:10px">${esc(mask(info))}</pre><pre style="white-space:pre-wrap;font-size:11px;opacity:.6">${esc(mask(String(e&&e.stack||e).slice(0,2500)))}</pre>`))});
 if(!process.env.VERCEL)app.listen(process.env.PORT||3000,()=>console.log('http://localhost:'+(process.env.PORT||3000)));
