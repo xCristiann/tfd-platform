@@ -1,0 +1,5 @@
+data.db*
+pgdata
+backups
+_backup
+node_modules

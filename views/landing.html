@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Funded Diaries – Cursuri de trading</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=Bebas+Neue&display=swap">
+<style>
+:root{--bg:#0C0607;--bg2:#220B10;--card:#170B0E;--line:#3E1920;--text:#FBEFEF;--muted:#D2ABB0;--a1:#FF5A5F;--a2:#FF8A5B;--a3:#FFC857;--on:#1A0507;--live:#FF4D4D}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:400 19px/1.6 Inter,sans-serif;transition:background .6s,color .6s}
+a{color:inherit;text-decoration:none;transition:transform .25s,opacity .25s}
+a:hover{transform:translateY(-2px)}
+h1,h2,h3,.brand{font-family:'Space Grotesk',sans-serif;margin:0}
+.wrap{padding:0 7vw}
+@keyframes fadeUp{from{opacity:0;transform:translateY(36px)}to{opacity:1;transform:none}}
+@keyframes bgShift{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+@keyframes drift1{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(120px,70px) scale(1.3)}}
+@keyframes drift2{0%,100%{transform:translate(0,0) scale(1.1)}50%{transform:translate(-130px,-60px) scale(.9)}}
+@keyframes textFlow{to{background-position:300% 0}}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--live) 70%,transparent)}70%{box-shadow:0 0 0 16px transparent}100%{box-shadow:0 0 0 0 transparent}}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-16px)}}
+@keyframes glow{0%,100%{box-shadow:0 0 30px color-mix(in srgb,var(--a1) 22%,transparent)}33%{box-shadow:0 0 56px color-mix(in srgb,var(--a2) 38%,transparent)}66%{box-shadow:0 0 56px color-mix(in srgb,var(--a3) 38%,transparent)}}
+@keyframes draw{0%{stroke-dashoffset:700;stroke:var(--a1)}60%{stroke-dashoffset:0;stroke:var(--a2)}85%{stroke-dashoffset:0;stroke:var(--a3)}100%{stroke-dashoffset:-700;stroke:var(--a1)}}
+@keyframes ping{0%{transform:scale(1);opacity:.9}100%{transform:scale(4);opacity:0}}
+@keyframes marquee{to{transform:translateX(-50%)}}
+@keyframes colorCycle{0%,100%{color:var(--muted)}33%{color:var(--a1)}66%{color:var(--a3)}}
+@keyframes shimmer{0%{left:-60%}60%,100%{left:130%}}
+nav{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:16px;padding:22px 7vw;border-bottom:1px solid var(--line)}
+.brand{font-size:28px;font-weight:700}
+.links{display:flex;gap:32px;align-items:center;flex-wrap:wrap}
+.links a{color:var(--muted)}.links a:hover{color:var(--text)}
+.ghost{border:1px solid var(--line);padding:12px 22px;border-radius:10px;color:var(--text)!important}
+.hero{position:relative;overflow:hidden;min-height:90vh;display:flex;flex-wrap:wrap;gap:56px;align-items:center;padding:90px 7vw;background:linear-gradient(120deg,var(--bg),var(--bg2),var(--bg));background-size:300% 300%;animation:bgShift 16s ease infinite}
+.hero>*{position:relative;z-index:1}
+.orb{position:absolute!important;z-index:0!important;border-radius:50%;filter:blur(80px);pointer-events:none;opacity:.28}
+.o1{width:520px;height:520px;left:-120px;top:-100px;background:var(--a1);animation:drift1 14s ease-in-out infinite}
+.o2{width:460px;height:460px;right:-100px;bottom:-120px;background:var(--a2);animation:drift2 17s ease-in-out infinite}
+.o3{width:300px;height:300px;left:45%;top:20%;background:var(--a3);animation:drift1 20s ease-in-out infinite reverse}
+.hl{flex:1 1 560px;display:flex;flex-direction:column;gap:32px;max-width:860px}
+.hl>*{animation:fadeUp .9s cubic-bezier(.2,.7,.2,1) both}
+.hl>:nth-child(2){animation-delay:.15s}.hl>:nth-child(3){animation-delay:.3s}.hl>:nth-child(4){animation-delay:.45s}
+.badge{align-self:flex-start;display:inline-flex;align-items:center;gap:12px;padding:10px 20px;border-radius:999px;border:1px solid color-mix(in srgb,var(--live) 50%,transparent);background:color-mix(in srgb,var(--live) 14%,transparent);color:var(--live);font-weight:600;font-size:15px;letter-spacing:.5px}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--live);animation:pulse 1.6s infinite}
+.grad,.price{color:transparent;background:linear-gradient(90deg,var(--text),var(--a1),var(--a2),var(--a3),var(--text));background-size:300% 100%;-webkit-background-clip:text;background-clip:text;animation:textFlow 6s linear infinite}
+h1.grad{font-size:clamp(46px,6.4vw,100px);line-height:1.03;animation:fadeUp .9s .15s both,textFlow 6s linear infinite}
+.lead{font-size:clamp(20px,1.7vw,26px);color:var(--muted);margin:0}
+.row{display:flex;gap:18px;flex-wrap:wrap}
+.btn{position:relative;overflow:hidden;display:inline-block;padding:20px 36px;border-radius:14px;font-weight:600;font-size:19px;color:var(--on);background:linear-gradient(90deg,var(--a1),var(--a2),var(--a1));background-size:300% 100%;animation:textFlow 5s linear infinite,glow 5s ease-in-out infinite}
+.btn::after{content:"";position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-20deg);animation:shimmer 3s infinite}
+.btn2{display:inline-block;padding:20px 36px;border-radius:14px;border:1px solid var(--line);font-size:19px}
+.btn2:hover{border-color:var(--a1);color:var(--a1)}
+.chart{flex:1 1 460px;min-height:460px;border-radius:22px;background:var(--card);border:1px solid var(--line);padding:32px;display:flex;flex-direction:column;gap:20px;animation:float 6s ease-in-out infinite,glow 6s ease-in-out infinite}
+.chart .top{display:flex;justify-content:space-between;color:var(--muted);font-size:15px}
+.chart .top b{color:var(--live);animation:blink 1.2s ease-in-out infinite}
+.chart svg{width:100%;height:auto;overflow:visible}
+.line{stroke-dasharray:700;animation:draw 7s ease-in-out infinite}
+.tip{transform-box:fill-box;transform-origin:center;animation:ping 2s ease-out infinite}
+.mq{overflow:hidden;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:22px 0;background:var(--bg)}
+.track{display:flex;width:max-content;animation:marquee 38s linear infinite}
+.track:hover{animation-play-state:paused}
+.track span{padding-right:64px;font:700 24px 'Space Grotesk',sans-serif;animation:colorCycle 6s ease-in-out infinite}
+.track span:nth-child(2n){animation-delay:-2s}.track span:nth-child(3n){animation-delay:-4s}
+section{padding:110px 7vw}
+h2{font-size:clamp(34px,4vw,60px);line-height:1.1}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:28px;margin-top:48px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:36px;display:flex;flex-direction:column;gap:14px;transition:transform .3s,box-shadow .3s,border-color .3s}
+.card:hover{transform:translateY(-10px);border-color:var(--a1);box-shadow:0 18px 50px color-mix(in srgb,var(--a1) 28%,transparent)}
+.card h3{font-size:26px}.card p{margin:0;color:var(--muted)}
+.live{background:var(--bg2);border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:56px;align-items:center}
+.live>div{flex:1 1 440px;display:flex;flex-direction:column;gap:22px}
+.kicker{color:var(--a1);font-weight:600;letter-spacing:1.5px;font-size:15px}
+.sched{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:36px;animation:glow 6s ease-in-out infinite}
+.pricing{display:flex;flex-direction:column;align-items:center;text-align:center;gap:32px}
+.pcard{width:100%;max-width:520px;background:var(--card);border:2px solid var(--a1);border-radius:22px;padding:48px;display:flex;flex-direction:column;gap:24px;animation:glow 6s ease-in-out infinite}
+.price{font:700 64px 'Space Grotesk',sans-serif}
+.pcard ul{list-style:none;margin:0;padding:0;color:var(--muted);line-height:2}
+footer{padding:36px 7vw 110px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+/* CINEMATIC */
+@keyframes titleIn{from{opacity:0;filter:blur(26px);letter-spacing:.28em;transform:scale(1.1)}to{opacity:1;filter:blur(0);letter-spacing:.02em;transform:none}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes flare{0%{transform:translateX(0);opacity:0}12%{opacity:.95}45%{opacity:.95}70%,100%{transform:translateX(320%);opacity:0}}
+@keyframes grain{0%{transform:translate(0,0)}20%{transform:translate(-4%,3%)}40%{transform:translate(3%,-5%)}60%{transform:translate(-5%,-2%)}80%{transform:translate(4%,4%)}100%{transform:translate(0,0)}}
+@keyframes barOpen{from{transform:scaleY(1)}to{transform:scaleY(0)}}
+@keyframes recBlink{0%,100%{opacity:1}50%{opacity:.15}}
+h1,h2{font-family:'Bebas Neue',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.03em}
+h2{font-size:clamp(46px,5.6vw,92px);line-height:1}
+h1.grad{font-size:clamp(68px,9.5vw,160px);line-height:.93;letter-spacing:.02em;animation:titleIn 1.9s .2s cubic-bezier(.2,.7,.2,1) both,textFlow 6s linear infinite}
+.grain{position:fixed;inset:-50%;z-index:60;pointer-events:none;opacity:.11;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");animation:grain .7s steps(6) infinite}
+.vig{position:fixed;inset:0;z-index:55;pointer-events:none;background:radial-gradient(ellipse at center,transparent 52%,rgba(0,0,0,.62) 100%)}
+.bar{position:fixed;left:0;right:0;height:16vh;background:#000;z-index:100;pointer-events:none;animation:barOpen 1.7s .5s cubic-bezier(.7,0,.2,1) forwards}
+.bt{top:0;transform-origin:top}.bb{bottom:0;transform-origin:bottom}
+.spot{position:fixed;inset:0;z-index:2;pointer-events:none;mix-blend-mode:screen;background:radial-gradient(520px circle at var(--mx,50%) var(--my,30%),color-mix(in srgb,var(--a1) 16%,transparent),transparent 70%)}
+.rays{position:absolute!important;z-index:0!important;left:50%;top:-40%;width:160vmax;height:160vmax;margin-left:-80vmax;background:conic-gradient(from 0deg,transparent 0 8%,color-mix(in srgb,var(--a1) 20%,transparent) 10%,transparent 14% 30%,color-mix(in srgb,var(--a2) 16%,transparent) 33%,transparent 37% 60%,color-mix(in srgb,var(--a3) 18%,transparent) 63%,transparent 67%);filter:blur(30px);mix-blend-mode:screen;opacity:.8;pointer-events:none;animation:spin 70s linear infinite}
+.flare{position:absolute!important;z-index:0!important;left:-30%;top:48%;width:60%;height:3px;background:linear-gradient(90deg,transparent,var(--a2),#fff,var(--a2),transparent);filter:blur(2px);box-shadow:0 0 44px 10px color-mix(in srgb,var(--a1) 60%,transparent);opacity:0;pointer-events:none;animation:flare 9s ease-in-out infinite}
+.o1{top:calc(-100px + var(--py,0px))}.o2{bottom:calc(-120px - var(--py,0px))}.o3{top:calc(20% + var(--py,0px)*.6)}
+.hl{translate:0 calc(var(--py,0px)*-.35)}
+.chart{position:relative;translate:0 calc(var(--py,0px)*-.15)}
+.chart::before{content:"";position:absolute;inset:14px;pointer-events:none;opacity:.85;background:linear-gradient(var(--a1),var(--a1)) top left/28px 2px no-repeat,linear-gradient(var(--a1),var(--a1)) top left/2px 28px no-repeat,linear-gradient(var(--a1),var(--a1)) top right/28px 2px no-repeat,linear-gradient(var(--a1),var(--a1)) top right/2px 28px no-repeat,linear-gradient(var(--a1),var(--a1)) bottom left/28px 2px no-repeat,linear-gradient(var(--a1),var(--a1)) bottom left/2px 28px no-repeat,linear-gradient(var(--a1),var(--a1)) bottom right/28px 2px no-repeat,linear-gradient(var(--a1),var(--a1)) bottom right/2px 28px no-repeat}
+.chart .top b{animation:recBlink 1s steps(2) infinite}
+.tc{font:500 22px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.12em;color:var(--a1)}
+.cine{position:relative;overflow:hidden;padding:0;aspect-ratio:2.39/1;min-height:520px;display:grid;place-items:center;background:#000;border-bottom:1px solid var(--line)}
+.cine::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,color-mix(in srgb,var(--a1) 26%,transparent),transparent 62%)}
+.cine::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(#000 0 7%,transparent 22% 78%,#000 93%)}
+.bigtxt{position:absolute;left:0;top:50%;translate:var(--bx,0px) -50%;white-space:nowrap;font:400 clamp(180px,25vw,400px)/1 'Bebas Neue',sans-serif;color:transparent;-webkit-text-stroke:2px color-mix(in srgb,var(--a1) 50%,transparent)}
+.cine-c{position:relative;z-index:2;text-align:center;display:flex;flex-direction:column;gap:20px;max-width:1200px;padding:0 7vw;text-shadow:0 0 50px #000,0 0 20px #000}
+footer{padding-bottom:36px}
+@supports (animation-timeline:view()){.rv{animation:fadeUp linear both;animation-timeline:view();animation-range:entry 0% entry 45%}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div><div class="vig" aria-hidden="true"></div><div class="spot" aria-hidden="true"></div><div class="bar bt" aria-hidden="true"></div><div class="bar bb" aria-hidden="true"></div>
+<nav>
+<div class="brand">The Funded Diaries</div>
+<div class="links"><a href="#curs">Curs</a><a href="#live">Live zilnic</a><a href="#pret">Preț</a><a class="ghost" href="/login">Autentificare</a></div>
+</nav>
+
+<header class="hero">
+<div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div><div class="rays"></div><div class="flare"></div>
+<div class="hl">
+<div class="badge"><span class="dot"></span>LIVE ÎN FIECARE ZI, CÂND TRANZACȚIONĂM</div>
+<h1 class="grad">Învață Forex și tranzacționează live cu noi</h1>
+<p class="lead">Curs complet video și text, plus sesiuni live zilnice în care aplicăm strategia noastră în piață, în timp real, alături de tine.</p>
+<div class="row"><a class="btn" href="/cursuri">Cumpără cursul</a><a class="btn2" href="#live">Vezi cum arată live-ul</a></div>
+</div>
+<div class="chart">
+<div class="top"><span>[LIVE STREAM PREVIEW]</span><b>● REC</b></div>
+<svg viewBox="0 0 400 220" role="img" aria-label="Exemplu grafic de preț">
+<polyline class="line" points="0,170 40,150 80,160 120,110 160,125 200,80 240,95 280,50 320,70 360,30 400,40" fill="none" stroke="var(--a1)" stroke-width="3"/>
+<circle cx="400" cy="40" r="5" fill="var(--a1)"/><circle class="tip" cx="400" cy="40" r="5" fill="var(--a1)"/>
+</svg>
+<div class="tc" id="tc" aria-hidden="true">00:00:00:00</div><div style="color:var(--muted);font-size:15px">[Aici apare player-ul live al platformei]</div>
+</div>
+</header>
+
+<div class="mq"><div class="track" aria-hidden="true"><span>EUR/USD</span><span>GBP/USD</span><span>USD/JPY</span><span>XAU/USD</span><span>GBP/JPY</span><span>AUD/USD</span><span>USD/CAD</span><span>NZD/USD</span><span>EUR/JPY</span><span>EUR/GBP</span><span>USD/CHF</span><span>XAG/USD</span><span>EUR/USD</span><span>GBP/USD</span><span>USD/JPY</span><span>XAU/USD</span><span>GBP/JPY</span><span>AUD/USD</span><span>USD/CAD</span><span>NZD/USD</span><span>EUR/JPY</span><span>EUR/GBP</span><span>USD/CHF</span><span>XAG/USD</span></div></div>
+
+<section class="cine" aria-label="Trailer"><div class="bigtxt" id="bigtxt" aria-hidden="true">LIVE · LIVE · LIVE · LIVE · LIVE</div><div class="cine-c rv"><div class="kicker">THE FUNDED DIARIES PREZINTĂ</div><h2>Fiecare zi. Fiecare tranzacție. În direct.</h2></div></section>
+
+<section id="curs">
+<h2 class="rv">Ce primești după achiziție</h2>
+<div class="grid rv">
+<div class="card"><h3>Videoclipuri curs</h3><p>Lecții video structurate pe module, disponibile oricând în contul tău.</p></div>
+<div class="card"><h3>Cursul text</h3><p>Materialul complet în format scris, ca să recitești rapid orice concept.</p></div>
+<div class="card"><h3>Pagina de Live</h3><p>Acces la sesiunile live zilnice, în care tranzacționăm strategia pe bune.</p></div>
+</div>
+</section>
+
+<section id="live" class="live">
+<div class="rv">
+<div class="kicker">TRANZACȚIONĂM LIVE ÎN FIECARE ZI</div>
+<h2>Nu îți arătăm teorie. Ne vezi tranzacționând.</h2>
+<p class="lead">În fiecare zi intrăm live în momentul în care tranzacționăm, cu strategia noastră, și explicăm fiecare decizie. Membrii cursului intră direct din cont.</p>
+</div>
+<div>
+<div class="sched"><h3 style="font-size:24px;margin-bottom:14px">Program live</h3>
+<div style="color:var(--muted)">În fiecare zi, de la ora 13:05 (ora României)</div>
+<div style="color:var(--muted)">Intri direct din contul tău, de pe pagina Live</div></div>
+</div>
+</section>
+
+<section id="pret" class="pricing">
+<h2 class="rv">Alege cursul</h2>
+<!--COURSES-->
+</section>
+
+<footer>Tranzacționarea Forex implică risc ridicat de pierdere a capitalului. Conținutul este educațional și nu constituie sfat financiar. [TEXT LEGAL / TERMENI / CONFIDENȚIALITATE]</footer>
+
+<script>
+var root=document.documentElement,big=document.getElementById('bigtxt'),cine=document.querySelector('.cine'),tc=document.getElementById('tc');
+function pad(n){return(n<10?'0':'')+n}
+(function tick(){var d=new Date();tc.textContent=pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())+':'+pad(Math.floor(d.getMilliseconds()/41.667));requestAnimationFrame(tick)})();
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches){
+function onScroll(){root.style.setProperty('--py',(window.scrollY*.25)+'px');var r=cine.getBoundingClientRect();big.style.setProperty('--bx',(-(innerHeight-r.top)*.6)+'px')}
+addEventListener('scroll',onScroll,{passive:true});onScroll();
+addEventListener('mousemove',function(e){root.style.setProperty('--mx',e.clientX+'px');root.style.setProperty('--my',e.clientY+'px')},{passive:true});
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+node_modules/
+data.db
+data.db-wal
+data.db-shm
+pgdata/
+backups/
+_backup/
+.env
+.vercel
+*.log
