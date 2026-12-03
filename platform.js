@@ -30,6 +30,8 @@ const DDL=[
 `CREATE TABLE IF NOT EXISTS signals(id SERIAL PRIMARY KEY,plan TEXT DEFAULT 'gold',pair TEXT,direction TEXT,entry TEXT,sl TEXT,tp1 TEXT,tp2 TEXT,tp3 TEXT,status TEXT DEFAULT 'activ',result TEXT,note TEXT,published INTEGER DEFAULT 1,created_at TEXT)`,
 `CREATE TABLE IF NOT EXISTS messages(id SERIAL PRIMARY KEY,user_id INTEGER,body TEXT NOT NULL,created_at TEXT,deleted INTEGER DEFAULT 0,deleted_by INTEGER)`,
 `CREATE TABLE IF NOT EXISTS signotes(id SERIAL PRIMARY KEY,body TEXT NOT NULL,created_at TEXT)`,
+`ALTER TABLE signotes ADD COLUMN IF NOT EXISTS plan TEXT DEFAULT 'gold'`,
+`UPDATE signotes SET plan='gold' WHERE plan IS NULL OR plan=''`,
 `CREATE TABLE IF NOT EXISTS tickets(id SERIAL PRIMARY KEY,user_id INTEGER,subject TEXT NOT NULL,status TEXT DEFAULT 'deschis',created_at TEXT,updated_at TEXT)`,
 `CREATE TABLE IF NOT EXISTS ticket_msgs(id SERIAL PRIMARY KEY,ticket_id INTEGER,user_id INTEGER,body TEXT NOT NULL,is_admin INTEGER DEFAULT 0,created_at TEXT)`,
 `ALTER TABLE signals ENABLE ROW LEVEL SECURITY`,
@@ -145,10 +147,8 @@ app.get('/semnale',async(q,r)=>{
   let b=`<h1>Semnale</h1><div class='txt'>${esc(S.sig_intro)}</div>`;
   if(S.sig_enabled!=='1')return r.send(page(q,'Semnale',b+`<p class='mut'>Semnalele sunt oprite momentan.</p>`));
   b+=`<div class='grid' style='width:100%'>${PLANS.map(P=>planCard(S,P)).join('')}</div><p class='mut'>Ai deja abonament? Intră în cont și deschide planul tău.</p>`;
-  const ns=await qa(`SELECT * FROM signotes ORDER BY id DESC LIMIT 100`);
-  b+=`<h2>Anunțuri semnale</h2><p class='mut'>Mesajele echipei despre semnale rămân aici permanent. Doar adminul le publică sau le editează.</p>`;
-  if(isAdm(q.user))b+=`<form method=post action='/admin/signotes' class='f'><textarea name='body' maxlength='4000' placeholder='Scrie un mesaj despre semnale…' required></textarea><button>Publică mesajul</button></form>`;
-  b+=`<div class='grid' style='grid-template-columns:1fr;gap:12px'>${ns.map(n=>`<article class='card'><div class='txt' style='white-space:pre-wrap'>${esc(n.body)}</div><div class='mut' style='margin-top:8px'>${esc(String(n.created_at||'').slice(0,16))}${isAdm(q.user)?` · <a href='/admin/signotes/${n.id}'>editează</a>`:''}</div>${isAdm(q.user)?`<form method=post action='/admin/signotes/${n.id}/sterge' onsubmit='return confirm("Ștergi mesajul?")'><button class='btn'>Șterge</button></form>`:''}</article>`).join('')||`<p class='mut'>Niciun mesaj încă.</p>`}</div>`;
+  b+=`<p class='mut'>Chatul de semnale este separat pe fiecare plan: <a href='/semnale/gold'>Semnale Gold</a> · <a href='/semnale/platinum'>Semnale Platinum</a>.</p>`;
+
   r.send(page(q,'Semnale',b));
 });
 app.get('/semnale/:plan',async(q,r)=>{
@@ -166,6 +166,10 @@ app.get('/semnale/:plan',async(q,r)=>{
     b+=u?`<form method=post action='/semnale/${P.k}/cumpara'><button class='btn'>Abonează-te</button></form>`:`<p class='mut'><a href='/login'>Intră în cont</a> sau <a href='/register'>creează cont</a> ca să te abonezi.</p>`;
     b+=`</div>`;
   }
+  const ns=await qa(`SELECT * FROM signotes WHERE plan=? ORDER BY id DESC LIMIT 100`,P.k);
+  b+=`<h2>${esc(S[P.t]||P.k)} · chat semnale</h2><p class='mut'>Aici rămân permanent semnalele și mesajele pentru ${planName(S,P)}. Doar adminul le publică sau le editează.</p>`;
+  if(isAdm(q.user))b+=`<form method=post action='/admin/signotes/${P.k}/adauga' class='f'><textarea name='body' maxlength='4000' placeholder='Scrie un semnal pentru ${planName(S,P)}…' required></textarea><button>Publică semnalul</button></form>`;
+  b+=`<div class='grid' style='grid-template-columns:1fr;gap:12px'>${ns.map(n=>`<article class='card'><div class='txt' style='white-space:pre-wrap'>${esc(n.body)}</div><div class='mut' style='margin-top:8px'>${esc(String(n.created_at||'').slice(0,16))}${isAdm(q.user)?` · <a href='/admin/signotes/${n.id}'>editează</a>`:''}</div>${isAdm(q.user)?`<form method=post action='/admin/signotes/${n.id}/sterge' onsubmit='return confirm("Ștergi semnalul?")'><button class='btn'>Șterge</button></form>`:''}</article>`).join('')||`<p class='mut'>Niciun semnal publicat încă.</p>`}</div>`;
   b+=`<p><a class='btn' href='/semnale'>Vezi toate planurile</a></p>`;
   r.send(page(q,'Semnale - '+(S[P.t]||P.k),b));
 });
@@ -444,10 +448,11 @@ app.get('/termeni',(q,r)=>r.send(page(q,'Termeni și condiții',`<h1>Termeni și
 
 <h2 id='contact'>10. Contact</h2>
 <p>Pentru orice întrebare legată de termeni, facturare, acces sau date personale: <a href='mailto:contact@thefundeddiaries.com'>contact@thefundeddiaries.com</a>. Răspundem în maximum 48 de ore lucrătoare.</p>`)));
-app.post('/admin/signotes',adm,async(q,r)=>{
+app.post('/admin/signotes/:plan/adauga',adm,async(q,r)=>{
+  const P=PLANS.find(x=>x.k===String(q.params.plan));if(!P)return r.sendStatus(404);
   const b=String(q.body.body||'').trim().slice(0,4000);
-  if(b)await run(`INSERT INTO signotes(body,created_at) VALUES(?,?)`,b,ts());
-  r.redirect('/semnale');
+  if(b)await run(`INSERT INTO signotes(body,created_at,plan) VALUES(?,?,?)`,b,ts(),P.k);
+  r.redirect('/semnale/'+P.k);
 });
 app.get('/admin/signotes/:id',adm,async(q,r)=>{
   const n=await q1(`SELECT * FROM signotes WHERE id=?`,q.params.id);
@@ -457,11 +462,13 @@ app.get('/admin/signotes/:id',adm,async(q,r)=>{
 app.post('/admin/signotes/:id',adm,async(q,r)=>{
   const b=String(q.body.body||'').trim().slice(0,4000);
   if(b)await run(`UPDATE signotes SET body=? WHERE id=?`,b,q.params.id);
-  r.redirect('/semnale');
+  const n=await q1(`SELECT plan FROM signotes WHERE id=?`,q.params.id);
+  r.redirect('/semnale/'+((n&&n.plan)||'gold'));
 });
 app.post('/admin/signotes/:id/sterge',adm,async(q,r)=>{
+  const n=await q1(`SELECT plan FROM signotes WHERE id=?`,q.params.id);
   await run(`DELETE FROM signotes WHERE id=?`,q.params.id);
-  r.redirect('/semnale');
+  r.redirect('/semnale/'+((n&&n.plan)||'gold'));
 });
 app.get('/health',async(q,r)=>{const o={cfg:cfg(),views:fs.existsSync(path.join(ROOT,'views','landing.html')),css:fs.existsSync(path.join(ROOT,'public','app.css')),db:'ok'};try{await db.ensure();await q1('SELECT 1 x')}catch(e){const hm=String(e&&e.message||e).split('\n')[0];o.db='eroare: '+(e&&e.code?e.code+': ':'')+hm;o.hint=hint(hm,cfg().placeholder?'YOUR-DATABASE-PASSWORD':'')}r.json(o)});
 app.use((e,q,r,n)=>{console.error('SERVER ERROR:',e);if(r.headersSent)return n(e);const m=String(e&&e.message||e),info=JSON.stringify({cfg:cfg(),code:(e&&e.code)||'',message:m},null,1);const hh=hint(m,cfg().placeholder?'YOUR-DATABASE-PASSWORD':'');r.status(500).send(page(q,'Eroare',q.query.debug==='0'?'<h1>A aparut o eroare</h1><p>Reincearca in cateva minute.</p>':`<h1>Eroare server</h1>${hh?`<p class=hint style="font-size:19px;color:#ffc857;border-left:4px solid #ffc857;padding:10px 14px;background:#241012;border-radius:8px">${esc(hh)}</p>`:''}<p class=err>${esc(mask(m))}</p><pre class=cfg style="white-space:pre-wrap;font-size:13px;background:#1b0d10;padding:14px;border-radius:10px">${esc(mask(info))}</pre><pre style="white-space:pre-wrap;font-size:11px;opacity:.6">${esc(mask(String(e&&e.stack||e).slice(0,2500)))}</pre>`))});
