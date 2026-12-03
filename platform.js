@@ -62,6 +62,11 @@ const DDL=[
 `ALTER TABLE users ADD COLUMN IF NOT EXISTS muted_until TEXT`,
 `ALTER TABLE users ADD COLUMN IF NOT EXISTS sig_gold_until TEXT`,
 `ALTER TABLE users ADD COLUMN IF NOT EXISTS sig_platinum_until TEXT`,
+`ALTER TABLE users ADD COLUMN IF NOT EXISTS surname TEXT`,
+`ALTER TABLE users ADD COLUMN IF NOT EXISTS street TEXT`,
+`ALTER TABLE users ADD COLUMN IF NOT EXISTS city TEXT`,
+`ALTER TABLE users ADD COLUMN IF NOT EXISTS country TEXT`,
+`ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_at TEXT`,
 `ALTER TABLE courses ADD COLUMN IF NOT EXISTS slug TEXT`,
 `ALTER TABLE courses ADD COLUMN IF NOT EXISTS video_url TEXT DEFAULT ''`,
 `ALTER TABLE courses ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0`,
@@ -187,12 +192,16 @@ const anav=`<div class='sub'><a href='/admin'>Panou</a><a href='/admin/cursuri'>
 const cardHtml=(c,own)=>`<div class='card'>${c.cover_url?`<img class='cover' src='${esc(c.cover_url)}' alt=''>`:''}<h3>${esc(c.title)}</h3><p>${esc(c.subtitle||c.description)}</p><b class='pr'>${priceTxt(c)}</b><a class='btn' href='${courseUrl(c)}' style='text-align:center'>Vezi cursul</a>${own?`<a class='btn' href='/curs/${esc(c.slug||c.id)}' style='text-align:center'>Deschide cursul</a>`:''}${!own&&c.price>0?`<form method=post action='/cumpara/${c.id}'><input type='hidden' name='coupon' value=''><button class='btn'>Cumpără acum</button></form>`:''}</div>`;
 const getCourse=async p=>/^\d+$/.test(String(p))?await q1(`SELECT * FROM courses WHERE id=?`,p):await q1(`SELECT * FROM courses WHERE slug=?`,String(p));
 const att=new Map();
-app.get('/register',async(q,r)=>r.send(page(q,'Cont nou',`<h1>Cont nou</h1>${q.query.e?`<p class='err'>${esc(q.query.e)}</p>`:''}<form method=post class='f'><input name='name' placeholder='Nume' required><input name='email' type='email' placeholder='Email' required><input name='pass' type='password' minlength='8' placeholder='Parolă (min. 8)' required><button>Creează cont</button></form>`)));
+app.get('/register',async(q,r)=>r.send(page(q,'Cont nou',`<h1>Cont nou</h1>${q.query.e?`<p class='err'>${esc(q.query.e)}</p>`:''}<form method=post class='f'><input name='name' placeholder='Nume' autocomplete='family-name' required><input name='surname' placeholder='Prenume' autocomplete='given-name' required><input name='email' type='email' placeholder='Adresă de email' autocomplete='email' required><input name='street' placeholder='Strada și numărul' autocomplete='street-address' required><input name='city' placeholder='Orașul' autocomplete='address-level2' required><input name='country' placeholder='Țara' autocomplete='country-name' required><input name='pass' type='password' minlength='8' placeholder='Parolă (min. 8)' autocomplete='new-password' required><label style='display:flex;gap:9px;align-items:flex-start;font-size:15px'><input type='checkbox' name='terms' value='1' required style='width:auto;min-width:16px;margin-top:3px'><span>Am citit și accept <a href='/termeni' target='_blank' rel='noopener'>Termenii și condițiile</a> platformei.</span></label><button>Creează cont</button></form>`)));
 app.post('/register',async(q,r)=>{
+  const n=String(q.body.name||'').trim().slice(0,40),sn=String(q.body.surname||'').trim().slice(0,40),st=String(q.body.street||'').trim().slice(0,120),cy=String(q.body.city||'').trim().slice(0,60),co=String(q.body.country||'').trim().slice(0,60);
+  const miss=[...(!n?['numele']:[]),...(!sn?['prenumele']:[]),...(!st?['strada']:[]),...(!cy?['orașul']:[]),...(!co?['țara']:[])];
+  if(miss.length)return r.redirect('/register?e='+encodeURIComponent('Completează '+miss.join(', ')+'.'));
+  if(!q.body.terms)return r.redirect('/register?e='+encodeURIComponent('Bifează că accepți termenii și condițiile.'));
   const e=String(q.body.email||'').trim().toLowerCase(),p=String(q.body.pass||'');
   if(!/^\S+@\S+\.\S+$/.test(e)||p.length<8)return r.redirect('/register?e='+encodeURIComponent('Email sau parolă invalide'));
   if(await q1(`SELECT 1 x FROM users WHERE email=?`,e))return r.redirect('/register?e='+encodeURIComponent('Email deja folosit'));
-  const id=await ins(`INSERT INTO users(email,name,pass) VALUES(?,?,?)`,e,String(q.body.name||'').slice(0,80),bcrypt.hashSync(p,10));
+  const id=await ins(`INSERT INTO users(email,name,surname,street,city,country,terms_at,pass) VALUES(?,?,?,?,?,?,?,?)`,e,(n+' '+sn).slice(0,80),sn,st,cy,co,ts(),bcrypt.hashSync(p,10));
   q.session.uid=id;r.redirect('/cont');
 });
 app.get('/login',async(q,r)=>r.send(page(q,'Autentificare',`<h1>Autentificare</h1>${q.query.e?`<p class='err'>Date greșite sau cont blocat</p>`:''}<form method=post class='f'><input name='email' type='email' placeholder='Email' required><input name='pass' type='password' placeholder='Parolă' required><button>Intră</button></form><p><a href='/register'>Nu ai cont? Creează unul</a></p>`)));
@@ -479,7 +488,7 @@ app.get('/admin',need,adm,async(q,r)=>{
   const c1=await q1(`SELECT count(*) n FROM users WHERE role<>'admin'`),c2=await q1(`SELECT count(*) n FROM courses`),c3=await q1(`SELECT count(*) n FROM tickets WHERE status<>'inchis'`),c4=await q1(`SELECT count(*) n FROM signals WHERE published=1`),c5=await q1(`SELECT count(*) n FROM messages WHERE deleted=0`),c6=await q1(`SELECT count(*) n FROM users WHERE sub_until IS NOT NULL`);
   r.send(page(q,'Admin',`${anav}<h1>Panou</h1><div class='grid'><div class='card'><p class='mut'>Clienți</p><b class='pr'>${c1.n}</b><a class='btn' href='/admin/clienti'>Vezi clienții</a></div><div class='card'><p class='mut'>Cursuri</p><b class='pr'>${c2.n}</b><a class='btn' href='/admin/cursuri'>Vezi cursurile</a></div><div class='card'><p class='mut'>Tickete deschise</p><b class='pr'>${c3.n}</b><a class='btn' href='/admin/tickete'>Vezi ticketele</a></div><div class='card'><p class='mut'>Semnale publicate</p><b class='pr'>${c4.n}</b><a class='btn' href='/admin/semnale'>Vezi semnalele</a></div><div class='card'><p class='mut'>Mesaje în chat</p><b class='pr'>${c5.n}</b><a class='btn' href='/admin/chat'>Vezi chat-ul</a></div><div class='card'><p class='mut'>Live</p><a class='btn' href='/admin/live'>Setări live</a></div></div>`))});
 app.get('/admin/cursuri',need,adm,async(q,r)=>{const cs=await qa(`SELECT * FROM courses ORDER BY sort_order,id`);
-  r.send(page(q,'Admin cursuri',`${anav}<h1>Cursuri</h1><p><a class='btn' href='/admin/curs/nou'>Adaugă curs</a></p>${tbl(['Titlu','Slug','Preț','Publicat','Ordine',''],cs.map(c=>[`<a href='/admin/curs/${c.id}'>${esc(c.title)}</a>`,esc(c.slug||'-'),esc(c.price+' '+c.currency),c.published?'da':'nu',c.sort_order||0,`<a class='btn' href='/admin/curs/${c.id}'>Editează</a>`]))}`))});
+  r.send(page(q,'Admin cursuri',`${anav}<h1>Cursuri</h1><p><a class='btn' href='/admin/curs/nou'>Adaugă curs</a></p>${tbl(['Titlu','Slug','Preț','Publicat','Ordine','Acțiuni'],cs.map(c=>[`<a href='/admin/curs/${c.id}'>${esc(c.title)}</a>`,esc(c.slug||'-'),esc(c.price+' '+c.currency),c.published?'da':'nu',c.sort_order||0,`<div style='display:flex;gap:8px;flex-wrap:nowrap'><a class='btn' href='/admin/curs/${c.id}'>Editează</a><form method=post action='/admin/curs/${c.id}/sterge' onsubmit="return confirm('Ștergi acest curs? Se șterg și lecțiile și accesele. Plățile rămân în istoric.')"><button class='btn danger'>Șterge</button></form></div>`]))}`))});
 app.get('/admin/curs/nou',need,adm,async(q,r)=>r.send(page(q,'Curs nou',`${anav}<h1>Curs nou</h1>${courseForm({published:1},'/admin/curs/nou')}<p><a class='btn' href='/admin/cursuri'>Înapoi</a></p>`)));
 app.post('/admin/curs/nou',need,adm,async(q,r)=>{const f=cfields(q);if(!f[0])return r.redirect('/admin/curs/nou');
   const id=await ins(`INSERT INTO courses(title,subtitle,slug,price,currency,cover_url,video_url,long_description,sort_order,published,description) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,f[0],...f.slice(1),'Curs video și text The Funded Diaries');
@@ -487,10 +496,19 @@ app.post('/admin/curs/nou',need,adm,async(q,r)=>{const f=cfields(q);if(!f[0])ret
 app.get('/admin/curs/:id',need,adm,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
   const ls=await qa(`SELECT id,title,position FROM lessons WHERE course_id=? ORDER BY position,id`,c.id);
-  r.send(page(q,'Editează curs',`${anav}<h1>${esc(c.title)}</h1><p><a class='btn' href='/cursuri/${esc(c.slug||c.id)}' target='_blank'>Vezi pagina publică</a></p>${courseForm(c,'/admin/curs/'+c.id)}<h2>Lecții</h2>${tbl(['Titlu','Ordine',''],ls.map(l=>[esc(l.title),l.position,`<a class='btn' href='/admin/lectie/${l.id}'>Editează</a>`]))}<form method=post action='/admin/curs/${c.id}/lectie' class='f row'><input name='title' placeholder='Titlu lecție nouă' required><input name='position' type='number' value='${ls.length+1}' placeholder='Ordine'><button>Adaugă lecția</button></form><h2>Acces</h2><p><a class='btn' href='/admin/clienti'>Oferă acces din Clienți</a></p>`))});
+  r.send(page(q,'Editează curs',`${anav}<h1>${esc(c.title)}</h1><p><a class='btn' href='/cursuri/${esc(c.slug||c.id)}' target='_blank'>Vezi pagina publică</a></p>${courseForm(c,'/admin/curs/'+c.id)}<form method=post action='/admin/curs/${c.id}/sterge' onsubmit="return confirm('Ștergi acest curs? Se șterg și lecțiile și accesele. Plățile rămân în istoric.')"><button class='btn danger'>Șterge cursul</button></form><h2>Lecții</h2>${tbl(['Titlu','Ordine',''],ls.map(l=>[esc(l.title),l.position,`<a class='btn' href='/admin/lectie/${l.id}'>Editează</a>`]))}<form method=post action='/admin/curs/${c.id}/lectie' class='f row'><input name='title' placeholder='Titlu lecție nouă' required><input name='position' type='number' value='${ls.length+1}' placeholder='Ordine'><button>Adaugă lecția</button></form><h2>Acces</h2><p><a class='btn' href='/admin/clienti'>Oferă acces din Clienți</a></p>`))});
 app.post('/admin/curs/:id',need,adm,async(q,r)=>{const f=cfields(q);if(!f[0])return r.redirect('/admin/curs/'+q.params.id);
   await run(`UPDATE courses SET title=?,subtitle=?,slug=?,price=?,currency=?,cover_url=?,video_url=?,long_description=?,sort_order=?,published=? WHERE id=?`,...f,q.params.id);
   r.redirect('/admin/curs/'+q.params.id)});
+app.post('/admin/curs/:id/sterge',need,adm,async(q,r)=>{
+  const c=await q1(`SELECT id FROM courses WHERE id=?`,q.params.id);
+  if(c){
+    await run(`DELETE FROM access WHERE course_id=?`,c.id);
+    await run(`DELETE FROM lessons WHERE course_id=?`,c.id);
+    await run(`DELETE FROM courses WHERE id=?`,c.id);
+  }
+  r.redirect('/admin/cursuri');
+});
 app.post('/admin/curs/:id/lectie',need,adm,async(q,r)=>{const t=String(q.body.title||'').trim();if(t)await ins(`INSERT INTO lessons(course_id,position,title,video_url,content) VALUES(?,?,?,?,?)`,q.params.id,+q.body.position||0,t,'','');r.redirect('/admin/curs/'+q.params.id)});
 app.get('/admin/lectie/:id',need,adm,async(q,r)=>{
   const l=await q1(`SELECT * FROM lessons WHERE id=?`,q.params.id);if(!l)return r.sendStatus(404);
