@@ -1,6 +1,42 @@
 const express=require('express'),session=require('cookie-session'),bcrypt=require('bcryptjs'),path=require('path'),fs=require('fs'),db=require('./db');
 const ROOT=[__dirname,path.join(__dirname,'..')].find(d=>fs.existsSync(path.join(d,'views','landing.html')))||__dirname;
 const app=express();app.set('trust proxy',true);
+app.post('/stripe/webhook',express.raw({type:'application/json'}),async(q,r)=>{
+  const crypto=require('crypto');
+  const key=String(process.env.STRIPE_WEBHOOK_SECRET||'');
+  const raw=Buffer.isBuffer(q.body)?q.body:Buffer.from('');
+  const sig=String(q.headers['stripe-signature']||'');
+  let ok=false;
+  try{
+    const parts=Object.fromEntries(sig.split(',').map(x=>x.split('=')));
+    if(key&&parts.t&&parts.v1){
+      const h=crypto.createHmac('sha256',key).update(parts.t+'.'+raw.toString('utf8')).digest('hex');
+      ok=h.length===parts.v1.length&&crypto.timingSafeEqual(Buffer.from(h),Buffer.from(parts.v1));
+    }
+  }catch(e){}
+  if(!ok)return r.status(400).send('Semnătură invalidă');
+  let ev={};try{ev=JSON.parse(raw.toString('utf8'))}catch(e){return r.status(400).send('JSON invalid')}
+  if(ev.type==='checkout.session.completed'){
+    const s=(ev.data&&ev.data.object)||{},m=s.metadata||{};
+    if(s.payment_status==='paid'&&m.user_id){
+      const ref='stripe:'+s.id,dup=await q1(`SELECT 1 x FROM payments WHERE note=?`,ref);
+      if(!dup){
+        const amount=Math.round(((+s.amount_total||0)/100)*100)/100;
+        if(m.kind==='curs'&&m.course_id){
+          await ins(`INSERT INTO payments(user_id,course_id,amount,status,kind,note) VALUES(?,?,?,?,?,?)`,+m.user_id,+m.course_id,amount,'platit','curs',ref);
+          await run(`INSERT INTO access(user_id,course_id,source) VALUES(?,?,?) ON CONFLICT DO NOTHING`,+m.user_id,+m.course_id,'stripe');
+        }else{
+          const P=PLANS.find(x=>x.k===m.plan),u=P?await q1(`SELECT * FROM users WHERE id=?`,+m.user_id):null;
+          if(u){
+            await run(`UPDATE users SET ${P.f}=? WHERE id=?`,until(u[P.f],Math.max(1,+m.days||30)),u.id);
+            await ins(`INSERT INTO payments(user_id,amount,status,kind,note) VALUES(?,?,?,?,?)`,u.id,amount,'platit','semnal',ref);
+          }
+        }
+      }
+    }
+  }
+  r.json({received:true});
+});
 app.use(express.urlencoded({extended:false}));
 app.use(express.static(path.join(ROOT,'public'),{index:false}));
 const SECRETS=String(process.env.SESSION_SECRET||'').split(',').map(x=>x.trim()).filter(Boolean);if(!SECRETS.length){if(process.env.NODE_ENV==='production')throw new Error('Lipsește SESSION_SECRET');SECRETS.push('dev-secret')}
@@ -64,6 +100,37 @@ const PLANS=[{k:'gold',f:'sig_gold_until',t:'sig_gold_title',p:'sig_gold_price',
 const embed=u=>{if(!u)return'';const m=String(u).match(/youtube\.com\/watch\?v=([\w-]+)|youtu\.be\/([\w-]+)/);if(m)u='https://www.youtube.com/embed/'+(m[1]||m[2]);if(!/^https?:\/\//.test(u))return'';return /\.(mp4|webm)(\?|$)/.test(u)?`<video controls controlsList='nodownload' src='${esc(u)}'></video>`:`<iframe src='${esc(u)}' allowfullscreen allow='autoplay;fullscreen;picture-in-picture'></iframe>`};
 const vids=u=>String(u||'').split(/\s+/).filter(Boolean).map(x=>`<div class='vid'>${embed(x)}</div>`).join('');
 const priceTxt=c=>c.price>0?esc(c.price+' '+c.currency):'Preț în curând';
+const stripeKey=()=>String(process.env.STRIPE_SECRET_KEY||'');
+const baseUrl=q=>String(process.env.SITE_URL||(q.protocol+'://'+q.get('host'))).replace(/\/+$/,'');
+const stripePay=async(q,r,o)=>{
+  const k=stripeKey();
+  if(!k)return false;
+  const body=new URLSearchParams({
+    mode:'payment',
+    success_url:baseUrl(q)+o.okUrl,
+    cancel_url:baseUrl(q)+o.cancelUrl,
+    client_reference_id:String(q.user.id)+':'+o.kind+':'+o.id,
+    'line_items[0][quantity]':'1',
+    'line_items[0][price_data][currency]':String(o.currency||'EUR').toLowerCase(),
+    'line_items[0][price_data][unit_amount]':String(Math.max(0,Math.round((+o.amount||0)*100))),
+    'line_items[0][price_data][product_data][name]':o.name,
+    'metadata[user_id]':String(q.user.id),
+    'metadata[kind]':o.kind,
+    'metadata[plan]':String(o.plan||''),
+    'metadata[days]':String(o.days||30),
+    'metadata[course_id]':String(o.courseId||'')
+  }).toString();
+  try{
+    const res=await fetch('https://api.stripe.com/v1/checkout/sessions',{method:'POST',headers:{Authorization:'Bearer '+k,'Content-Type':'application/x-www-form-urlencoded'},body});
+    const j=await res.json().catch(()=>null);
+    if(!res.ok||!j||!j.url)throw new Error((j&&j.error&&j.error.message)||('Stripe '+res.status));
+    r.redirect(303,j.url);
+  }catch(e){
+    console.error('Stripe:',e);
+    r.status(500).send(page(q,'Plată',`<h1>Plata online nu a putut porni</h1><p class='mut'>${esc(e.message||'Eroare Stripe')}</p><p><a class='btn' href='/tickete'>Scrie-ne</a></p>`));
+  }
+  return true;
+};
 const page=(q,t,b)=>`<!doctype html><html lang='ro'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${esc(t)} · The Funded Diaries</title><link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Bebas+Neue&display=swap'><link rel='stylesheet' href='/app.css'><style>
 #tfdglow{position:fixed;inset:0;z-index:1;pointer-events:none;mix-blend-mode:screen;background:radial-gradient(520px circle at var(--mx,50%) var(--my,30%),rgba(255,90,95,.16),transparent 70%)}
 .ft{margin-top:64px;padding:34px 6vw 44px;border-top:1px solid var(--line,#3E1920);color:var(--muted,#D2ABB0);font-size:13px;line-height:1.7;display:flex;flex-direction:column;gap:10px}
@@ -118,6 +185,7 @@ app.get('/cursuri/:slug',async(q,r)=>{
 app.post('/cumpara/:id',need,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
   if(!(c.price>0))return r.redirect('/cursuri/'+(c.slug||c.id));
+  if(stripeKey())return stripePay(q,r,{kind:'curs',id:c.id,courseId:c.id,amount:c.price,currency:c.currency,name:'Curs '+c.title,okUrl:'/cont?platit=1',cancelUrl:'/cursuri/'+(c.slug||c.id),days:0});
   if(process.env.NODE_ENV==='production')return r.send(page(q,'Plată',`<h1>Plata online nu este activă încă</h1><p>Deschide un ticket și îți dăm accesul manual.</p><p><a class='btn' href='/tickete'>Scrie-ne</a></p>`));
   await ins(`INSERT INTO payments(user_id,course_id,amount,status,kind) VALUES(?,?,?,?,?)`,q.user.id,c.id,c.price,'test','curs');
   await run(`INSERT INTO access(user_id,course_id,source) VALUES(?,?,?) ON CONFLICT DO NOTHING`,q.user.id,c.id,'test');
@@ -127,7 +195,7 @@ app.get('/cont',need,async(q,r)=>{
   const cs=await qa(`SELECT c.* FROM courses c JOIN access a ON a.course_id=c.id WHERE a.user_id=? ORDER BY c.sort_order,c.id`,q.user.id);
   const S=await SETS();
   const sg=PLANS.map(P=>`<p>${esc(S[P.t]||P.k)}: ${isAdm(q.user)||UPT(q.user[P.f])>Date.now()?'<b style="color:var(--a3)">activ până la '+esc(q.user[P.f])+' UTC</b>':'inactiv'}</p>`).join('');
-  r.send(page(q,'Contul meu',`<h1>Salut, ${esc(q.user.name||q.user.email)}</h1><div class='grid'>${cs.map(c=>`<div class='card'><h3>${esc(c.title)}</h3><a class='btn' href='/curs/${esc(c.slug||c.id)}'>Continuă</a></div>`).join('')||`<p>Nu ai cursuri încă.</p>`}</div><h2>Semnale</h2>${sg}<p><a class='btn' href='/semnale'>Vezi semnalele</a></p><h2>Suport</h2><p><a class='btn' href='/tickete'>Ticketele mele</a> <a class='btn' href='/chat'>Chat clienți</a></p>`))});
+  r.send(page(q,'Contul meu',`<h1>Salut, ${esc(q.user.name||q.user.email)}</h1>${q.query.platit==='1'?`<p class='mut'>Mulțumim! Plata a fost înregistrată. Accesul apare în câteva secunde.</p>`:''}<div class='grid'>${cs.map(c=>`<div class='card'><h3>${esc(c.title)}</h3><a class='btn' href='/curs/${esc(c.slug||c.id)}'>Continuă</a></div>`).join('')||`<p>Nu ai cursuri încă.</p>`}</div><h2>Semnale</h2>${sg}<p><a class='btn' href='/semnale'>Vezi semnalele</a></p><h2>Suport</h2><p><a class='btn' href='/tickete'>Ticketele mele</a> <a class='btn' href='/chat'>Chat clienți</a></p>`))});
 app.get('/curs/:slug',need,async(q,r)=>{
   const c=await getCourse(q.params.slug);if(!c)return r.sendStatus(404);
   if(!await hasCourse(q.user,c.id))return r.redirect('/cursuri/'+(c.slug||c.id));
@@ -156,6 +224,7 @@ app.get('/semnale/:plan',async(q,r)=>{
   const S=await SETS(),u=q.user;
   const act=!!(u&&(isAdm(u)||UPT(u[P.f])>Date.now()));
   let b=`<h1>${planName(S,P)}</h1><p class='mut'>${esc(S[P.x]||'')}</p>`;
+  if(q.query.platit==='1')b+=`<p class='mut'>Mulțumim! Plata a fost înregistrată — abonamentul se activează în câteva secunde.</p>`;
   if(S.sig_enabled!=='1')return r.send(page(q,'Semnale',b+`<p class='mut'>Semnalele sunt oprite momentan.</p>`));
   if(act){
     b+=`<p class='mut'>Abonament activ până la ${esc(u[P.f])} UTC.</p>`;
@@ -178,8 +247,9 @@ app.get('/semnale/:plan',async(q,r)=>{
 app.post('/semnale/:plan/cumpara',need,async(q,r)=>{
   const P=PLANS.find(x=>x.k===q.params.plan);if(!P)return r.sendStatus(404);
   const S=await SETS();
-  if(process.env.NODE_ENV==='production')return r.send(page(q,'Abonament semnale',`<h1>Plata online nu este activă încă</h1><p>Deschide un ticket și îți activăm abonamentul manual în aceeași zi.</p><p><a class='btn' href='/tickete'>Scrie-ne</a></p>`));
   const days=Math.max(1,+S[P.d]||30),price=+S[P.p]||0;
+  if(stripeKey())return stripePay(q,r,{kind:'semnal',id:P.k,plan:P.k,amount:price,currency:S.sig_currency||'EUR',name:String(S[P.t]||P.k)+' – '+days+' zile',days,okUrl:'/semnale/'+P.k+'?platit=1',cancelUrl:'/semnale/'+P.k});
+  if(process.env.NODE_ENV==='production')return r.send(page(q,'Abonament semnale',`<h1>Plata online nu este activă încă</h1><p>Deschide un ticket și îți activăm abonamentul manual în aceeași zi.</p><p><a class='btn' href='/tickete'>Scrie-ne</a></p>`));
   await ins(`INSERT INTO payments(user_id,amount,status,kind,note) VALUES(?,?,?,?,?)`,q.user.id,price,'test','semnal',P.k);
   await run(`UPDATE users SET ${P.f}=? WHERE id=?`,until(q.user[P.f],days),q.user.id);
   r.redirect('/semnale');
@@ -315,16 +385,23 @@ app.get('/tickete/:id',need,async(q,r)=>{
   const t=await q1(`SELECT * FROM tickets WHERE id=?`,q.params.id);if(!t)return r.sendStatus(404);
   if(t.user_id!==q.user.id&&!isAdm(q.user))return r.sendStatus(403);
   const ms=await qa(`SELECT m.*,u.name,u.email FROM ticket_msgs m LEFT JOIN users u ON u.id=m.user_id WHERE m.ticket_id=? ORDER BY m.id`,t.id);
-  r.send(page(q,t.subject,`<h1>${esc(t.subject)}</h1><p class='mut'>Stare: ${esc(t.status)} · deschis ${esc(t.created_at)} UTC</p><div class='grid' style='grid-template-columns:1fr;gap:12px'>${ms.map(m=>`<div class='card' style='padding:16px;${m.is_admin?'border-color:var(--a3)':''}'><p class='mut' style='font-size:14px'>${m.is_admin?'Echipa The Funded Diaries':esc(m.name||m.email||'Client')} · ${esc(String(m.created_at||'').slice(0,16))} UTC</p><div style='white-space:pre-wrap'>${esc(m.body)}</div></div>`).join('')}</div><form method=post action='/tickete/${t.id}' class='f'><textarea name='body' maxlength='4000' placeholder='Scrie un răspuns…' required></textarea><button>Trimite</button></form>${isAdm(q.user)?`<form method=post action='/admin/tickete/${t.id}/stare' class='f row'><select name='status'>${['deschis','in lucru','inchis'].map(s=>`<option ${s===t.status?'selected':''}>${s}</option>`).join('')}</select><button>Schimbă starea</button></form><p><a class='btn' href='/admin/tickete'>Toate ticketele</a></p>`:''}<p><a class='btn' href='${isAdm(q.user)?'/admin/tickete':'/tickete'}'>Înapoi</a></p>`));
+  r.send(page(q,t.subject,`<h1>${esc(t.subject)}</h1><p class='mut'>Stare: ${esc(t.status)} · deschis ${esc(t.created_at)} UTC</p><div class='grid' style='grid-template-columns:1fr;gap:12px'>${ms.map(m=>`<div class='card' style='padding:16px;${m.is_admin?'border-color:var(--a3)':''}'><p class='mut' style='font-size:14px'>${m.is_admin?'Echipa The Funded Diaries':esc(m.name||m.email||'Client')} · ${esc(String(m.created_at||'').slice(0,16))} UTC</p><div style='white-space:pre-wrap'>${esc(m.body)}</div></div>`).join('')}</div>${t.status==='inchis'?`<p class='mut'>Ticketul este închis și nu se mai poate scrie în el.${isAdm(q.user)?' Redeschide-l din meniul de stare de mai jos.':' Deschide un ticket nou dacă mai ai nevoie.'}</p><p><a class='btn' href='/tickete'>Ticketele mele</a></p>`:`<form method=post action='/tickete/${t.id}' class='f'><textarea name='body' maxlength='4000' placeholder='Scrie un răspuns…' required></textarea><button>Trimite</button></form><form method=post action='/tickete/${t.id}/inchide' onsubmit='return confirm("Închizi ticketul? După închidere nu mai poți scrie în el.")'><button class='btn'>Închide ticketul</button></form>`}${isAdm(q.user)?`<form method=post action='/admin/tickete/${t.id}/stare' class='f row'><select name='status'>${['deschis','in lucru','inchis'].map(s=>`<option ${s===t.status?'selected':''}>${s}</option>`).join('')}</select><button>Schimbă starea</button></form><p><a class='btn' href='/admin/tickete'>Toate ticketele</a></p>`:''}<p><a class='btn' href='${isAdm(q.user)?'/admin/tickete':'/tickete'}'>Înapoi</a></p>`));
 });
 app.post('/tickete/:id',need,async(q,r)=>{
   const t=await q1(`SELECT * FROM tickets WHERE id=?`,q.params.id);if(!t)return r.sendStatus(404);
   if(t.user_id!==q.user.id&&!isAdm(q.user))return r.sendStatus(403);
+  if(t.status==='inchis')return r.redirect((isAdm(q.user)?'/admin/tickete/':'/tickete/')+t.id);
   const b=String(q.body.body||'').trim().slice(0,4000);
   if(b){
     await ins(`INSERT INTO ticket_msgs(ticket_id,user_id,body,is_admin,created_at) VALUES(?,?,?,?,?)`,t.id,q.user.id,b,isAdm(q.user)?1:0,ts());
     await run(`UPDATE tickets SET updated_at=?,status=? WHERE id=?`,ts(),isAdm(q.user)&&t.status==='deschis'?'in lucru':t.status,t.id);
   }
+  r.redirect((isAdm(q.user)?'/admin/tickete/':'/tickete/')+t.id);
+});
+app.post('/tickete/:id/inchide',need,async(q,r)=>{
+  const t=await q1(`SELECT * FROM tickets WHERE id=?`,q.params.id);if(!t)return r.sendStatus(404);
+  if(t.user_id!==q.user.id&&!isAdm(q.user))return r.sendStatus(403);
+  await run(`UPDATE tickets SET status='inchis',updated_at=? WHERE id=?`,ts(),t.id);
   r.redirect((isAdm(q.user)?'/admin/tickete/':'/tickete/')+t.id);
 });
 const cfields=q=>[String(q.body.title||'').trim(),String(q.body.subtitle||''),slugify(q.body.slug||q.body.title||''),+q.body.price||0,String(q.body.currency||'EUR'),String(q.body.cover_url||''),String(q.body.video_url||''),String(q.body.long_description||''),+q.body.sort_order||0,q.body.published?1:0];
