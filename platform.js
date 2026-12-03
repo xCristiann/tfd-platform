@@ -62,7 +62,10 @@ const DDL=[
 `ALTER TABLE payments ADD COLUMN IF NOT EXISTS coupon TEXT`,
 `CREATE TABLE IF NOT EXISTS coupons(id SERIAL PRIMARY KEY,code TEXT UNIQUE,kind TEXT DEFAULT 'procent',value NUMERIC DEFAULT 0,currency TEXT DEFAULT 'EUR',target TEXT DEFAULT 'toate',active INTEGER DEFAULT 1,max_uses INTEGER DEFAULT 0,uses INTEGER DEFAULT 0,expires_at TEXT,created_at TEXT)`,
 `CREATE TABLE IF NOT EXISTS signals(id SERIAL PRIMARY KEY,plan TEXT DEFAULT 'gold',pair TEXT,direction TEXT,entry TEXT,sl TEXT,tp1 TEXT,tp2 TEXT,tp3 TEXT,status TEXT DEFAULT 'activ',result TEXT,note TEXT,published INTEGER DEFAULT 1,created_at TEXT)`,
-`CREATE TABLE IF NOT EXISTS messages(id SERIAL PRIMARY KEY,user_id INTEGER,body TEXT NOT NULL,created_at TEXT,deleted INTEGER DEFAULT 0,deleted_by INTEGER)`,
+`CREATE TABLE IF NOT EXISTS messages(id SERIAL PRIMARY KEY,user_id INTEGER,body TEXT NOT NULL,created_at TEXT,deleted INTEGER DEFAULT 0,deleted_by INTEGER,parent_id INTEGER)`,
+`ALTER TABLE messages ADD COLUMN IF NOT EXISTS parent_id INTEGER`,
+`CREATE TABLE IF NOT EXISTS message_reactions(id SERIAL PRIMARY KEY,message_id INTEGER NOT NULL,user_id INTEGER NOT NULL,emoji TEXT NOT NULL,created_at TEXT,UNIQUE(message_id,user_id,emoji))`,
+`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT`,
 `CREATE TABLE IF NOT EXISTS signotes(id SERIAL PRIMARY KEY,body TEXT NOT NULL,created_at TEXT)`,
 `ALTER TABLE signotes ADD COLUMN IF NOT EXISTS plan TEXT DEFAULT 'gold'`,
 `UPDATE signotes SET plan='gold' WHERE plan IS NULL OR plan=''`,
@@ -328,7 +331,31 @@ app.get('/cont',need,async(q,r)=>{
   const cs=await qa(`SELECT c.* FROM courses c JOIN access a ON a.course_id=c.id WHERE a.user_id=? ORDER BY c.sort_order,c.id`,q.user.id);
   const S=await SETS();
   const sg=PLANS.map(P=>`<p>${esc(S[P.t]||P.k)}: ${isAdm(q.user)||UPT(q.user[P.f])>Date.now()?'<b style="color:var(--a3)">activ până la '+esc(q.user[P.f])+' UTC</b>':'inactiv'}</p>`).join('');
-  r.send(page(q,'Contul meu',`<h1>Salut, ${esc(q.user.name||q.user.email)}</h1>${q.query.platit==='1'?`<p class='mut'>Mulțumim! Plata a fost înregistrată. Accesul apare în câteva secunde.</p>`:''}<div class='grid'>${cs.map(c=>`<div class='card'><h3>${esc(c.title)}</h3><a class='btn' href='/curs/${esc(c.slug||c.id)}'>Continuă</a></div>`).join('')||`<p>Nu ai cursuri încă.</p>`}</div><h2>Semnale</h2>${sg}<p><a class='btn' href='/semnale'>Vezi semnalele</a></p><h2>Suport</h2><p><a class='btn' href='/tickete'>Ticketele mele</a> <a class='btn' href='/chat'>Chat clienți</a></p>`))});
+  const av=q.user.avatar_url?`<img src='${esc(q.user.avatar_url)}' style='width:72px;height:72px;border-radius:50%;object-fit:cover;border:2px solid var(--line,#3E1920)' alt=''>`:`<div style='width:72px;height:72px;border-radius:50%;background:var(--a1,#FF5A5F);display:grid;place-items:center;color:#fff;font-weight:700;font-size:24px'>${esc(String((q.user.name||q.user.email||'C')[0]||'C').toUpperCase())}</div>`;
+  const prof=`<div style='display:flex;gap:18px;align-items:center;margin:18px 0 24px;flex-wrap:wrap'><div>${av}</div><form method='post' action='/cont/profil' style='flex:1;min-width:260px' class='f'>
+    <label>Nume afișat<input name='name' value='${esc(q.user.name||'')}' maxlength='60' placeholder='Numele tău'></label>
+    <input type='hidden' name='avatar_data' id='avatar_data'>
+    <label>Poză de profil (imagine, max 200KB)<input id='avatar_file' type='file' accept='image/*'></label>
+    <label>Sau link imagine<input name='avatar_url' value='${esc(q.user.avatar_url&&q.user.avatar_url.startsWith('http')?q.user.avatar_url:'')}' placeholder='https://...'></label>
+    <label><input type='checkbox' name='remove_avatar'> Șterge poza de profil</label>
+    <button>Salvează profilul</button>
+  </form></div>
+<script>(function(){var f=document.getElementById('avatar_file'),h=document.getElementById('avatar_data');if(f&&h){f.addEventListener('change',function(){var file=f.files&&f.files[0];if(!file)return;if(file.size>200000){alert('Imaginea este prea mare (max 200KB).');f.value='';return;}var r=new FileReader();r.onload=function(){h.value=r.result};r.readAsDataURL(file)})}})();</script>`;
+  r.send(page(q,'Contul meu',`<h1>Salut, ${esc(q.user.name||q.user.email)}</h1>${q.query.platit==='1'?`<p class='mut'>Mulțumim! Plata a fost înregistrată. Accesul apare în câteva secunde.</p>`:''}${prof}<div class='grid'>${cs.map(c=>`<div class='card'><h3>${esc(c.title)}</h3><a class='btn' href='/curs/${esc(c.slug||c.id)}'>Continuă</a></div>`).join('')||`<p>Nu ai cursuri încă.</p>`}</div><h2>Semnale</h2>${sg}<p><a class='btn' href='/semnale'>Vezi semnalele</a></p><h2>Suport</h2><p><a class='btn' href='/tickete'>Ticketele mele</a> <a class='btn' href='/chat'>Chat clienți</a></p>`))});
+app.post('/cont/profil',need,express.urlencoded({extended:false}),async(q,r)=>{
+  const name=String(q.body.name||'').trim().slice(0,60);
+  let avatar=q.user.avatar_url||null;
+  if(q.body.remove_avatar){avatar=null}
+  else {
+    if(q.body.avatar_url&&String(q.body.avatar_url).trim()){const u=String(q.body.avatar_url).trim();if(/^https?:\/\//i.test(u))avatar=u}
+    if(q.body.avatar_data&&String(q.body.avatar_data).startsWith('data:image/')){
+      const d=String(q.body.avatar_data);
+      if(d.length<=280000)avatar=d;
+    }
+  }
+  await run(`UPDATE users SET name=COALESCE(NULLIF(?,''),name),avatar_url=? WHERE id=?`,name,avatar,q.user.id);
+  r.redirect('/cont');
+});
 app.get('/curs/:slug',need,async(q,r)=>{
   const c=await getCourse(q.params.slug);if(!c)return r.sendStatus(404);
   if(!await hasCourse(q.user,c.id))return r.redirect('/cursuri/'+(c.slug||c.id));
@@ -409,92 +436,237 @@ const chatRanks=u=>{
 };
 const chatScore=u=>{const r=chatRanks(u).map(b=>b.t);return (r.includes('Admin')?8:0)+(r.includes('Semnale Platinum')?4:0)+(r.includes('Platinum')?2:0)+(r.includes('Semnale Gold')?2:0)+(r.includes('Gold')?1:0)};
 app.get('/chat',need,async(q,r)=>{
-  const us=await qa(`SELECT u.id,u.name,u.email,u.role,u.sig_gold_until,u.sig_platinum_until,u.muted_until,(SELECT string_agg(c.title,'|') FROM access a JOIN courses c ON c.id=a.course_id WHERE a.user_id=u.id) titles FROM users u ORDER BY u.id`);
+  const us=await qa(`SELECT u.id,u.name,u.email,u.role,u.sig_gold_until,u.sig_platinum_until,u.muted_until,u.avatar_url,(SELECT string_agg(c.title,'|') FROM access a JOIN courses c ON c.id=a.course_id WHERE a.user_id=u.id) titles FROM users u ORDER BY u.id`);
   const byId={};us.forEach(u=>byId[u.id]=u);
-  const rows=(await qa(`SELECT m.id,m.body,m.created_at,m.user_id FROM messages m WHERE m.deleted=0 ORDER BY m.id DESC LIMIT 200`)).reverse();
-  const bubbles=rows.map(m=>{
-    const me=m.user_id===q.user.id,u=byId[m.user_id]||{};
-    const rk=chatRanks(u)[0];
-    return `<div class='cm${me?' me':''}'><div class='cm-name'><b style='color:${rk.c}'>${me?'Tu':esc(u.name||u.email||'Client')}</b><span class='bd' style='color:${rk.c};border-color:${rk.c}'>${rk.t}</span><span class='cm-t'>${esc(String(m.created_at||'').slice(11,16))}</span>${isAdm(q.user)?`<form method='post' action='/admin/chat/${m.id}/sterge' onsubmit='return confirm("Ștergi mesajul?")'><button class='cm-del'>șterge</button></form>`:''}</div><div class='cm-b'>${esc(m.body)}</div></div>`;
-  }).join('');
-  const list=bubbles||`<p class='cm-empty'>Niciun mesaj încă. Scrie primul!</p>`;
+  const rows=(await qa(`SELECT m.id,m.body,m.created_at,m.user_id,m.parent_id FROM messages m WHERE m.deleted=0 ORDER BY m.id DESC LIMIT 200`)).reverse();
+  const rids=rows.map(m=>m.id);
+  const reactions=rids.length?await qa(`SELECT message_id,emoji,user_id FROM message_reactions WHERE message_id IN (${rids.map((_,i)=>'$'+(i+1)).join(',')})`,...rids):[];
+  const rxByMsg={};
+  reactions.forEach(x=>{rxByMsg[x.message_id]=rxByMsg[x.message_id]||{};const o=rxByMsg[x.message_id][x.emoji]=rxByMsg[x.message_id][x.emoji]||{count:0,mine:false};o.count++;if(x.user_id===q.user.id)o.mine=true;});
+  const parentIds=[...new Set(rows.map(m=>m.parent_id).filter(Boolean))];
+  const parentRows=parentIds.length?await qa(`SELECT m.id,m.body,m.user_id,u.name,u.email,u.avatar_url FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.id IN (${parentIds.map((_,i)=>'$'+(i+1)).join(',')})`,...parentIds):[];
+  const parentById={};parentRows.forEach(p=>parentById[p.id]=p);
+  const initials=u=>String((u.name||u.email||'C')[0]||'C').toUpperCase();
+  const avatarHtml=(u,size=40)=>{const url=u&&u.avatar_url; if(url)return `<img src="${esc(url)}" class="dc-av-img" alt="" width="${size}" height="${size}">`;const c=(u&&chatRanks(u)[0].c)||'#5865F2';return `<div class="dc-av" style="background:${c}">${esc(initials(u||{}))}</div>`;};
   const sorted=us.slice().sort((a,b)=>chatScore(b)-chatScore(a)||String(a.name||a.email).localeCompare(String(b.name||b.email)));
   const side=sorted.map(u=>{
     const rl=chatRanks(u);
-    return `<div class='usr'><span class='udot' style='background:${rl[0].c}'></span><div class='un'><b style='color:${rl[0].c}'>${esc(u.name||u.email||'Client')}</b><div class='ub'>${rl.map(b=>`<span class='bd' style='color:${b.c};border-color:${b.c}'>${b.t}</span>`).join('')}</div></div></div>`;
+    const av=u.avatar_url?`<img src="${esc(u.avatar_url)}" class="dc-side-av" alt="">`:`<div class="dc-side-av dc-av" style="background:${rl[0].c}">${esc(initials(u))}</div>`;
+    return `<div class="dc-usr">${av}<div class="dc-un"><b style="color:${rl[0].c}">${esc(u.name||u.email||'Client')}</b><div class="dc-ub">${rl.map(b=>`<span class="bd" style="color:${b.c};border-color:${b.c}">${b.t}</span>`).join('')}</div></div></div>`;
   }).join('');
   const emo=chatEmojis.split(' ').map(e=>`<button type='button'>${e}</button>`).join('');
+  let lastAuthor=null,lastTime=0;
+  const bubbles=rows.map(m=>{
+    const u=byId[m.user_id]||{};
+    const me=m.user_id===q.user.id;
+    const rk=chatRanks(u)[0];
+    const t=UPT(m.created_at);
+    const grouped=lastAuthor===m.user_id && (t-lastTime)<7*60*1000;
+    lastAuthor=m.user_id;lastTime=t;
+    const parent=m.parent_id?parentById[m.parent_id]:null;
+    const rx=rxByMsg[m.id]||{};
+    const pills=Object.entries(rx).map(([emoji,d])=>`<button class="rx-pill ${d.mine?'mine':''}" data-msg="${m.id}" data-emoji="${esc(emoji)}">${emoji} <span>${d.count}</span></button>`).join('');
+    const reactionsHtml=pills?`<div class="rx-row">${pills}</div>`:'';
+    const replyHtml=parent?`<div class="msg-reply"><span class="reply-icon">↩</span><span class="reply-name">${esc(parent.name||parent.email||'Client')}</span><span class="reply-body">${esc(String(parent.body||'').slice(0,90))}</span></div>`:'';
+    const timeStr=esc(String(m.created_at||'').slice(11,16));
+    const delBtn=isAdm(q.user)?`<button type="button" class="msg-act" data-act="del" data-id="${m.id}" title="Șterge">🗑</button>`:'';
+    if(grouped){
+      return `<div class="msg compact" data-id="${m.id}">
+        <div class="msg-time-hover">${timeStr}</div>
+        <div class="msg-content">
+          ${replyHtml}
+          <div class="msg-body">${esc(m.body)}</div>
+          ${reactionsHtml}
+        </div>
+        <div class="msg-actions">
+          <button type="button" class="msg-act" data-act="reply" data-id="${m.id}" title="Răspunde">↩</button>
+          <button type="button" class="msg-act" data-act="react" data-id="${m.id}" title="Reacție">😊</button>
+          ${delBtn}
+        </div>
+      </div>`;
+    }
+    return `<div class="msg" data-id="${m.id}">
+      <div class="msg-av">${avatarHtml(u)}</div>
+      <div class="msg-content">
+        <div class="msg-head">
+          <span class="msg-name" style="color:${rk.c}">${me?'Tu':esc(u.name||u.email||'Client')}</span>
+          <span class="bd msg-rank" style="color:${rk.c};border-color:${rk.c}">${rk.t}</span>
+          <span class="msg-time">${timeStr}</span>
+        </div>
+        ${replyHtml}
+        <div class="msg-body">${esc(m.body)}</div>
+        ${reactionsHtml}
+      </div>
+      <div class="msg-actions">
+        <button type="button" class="msg-act" data-act="reply" data-id="${m.id}" title="Răspunde">↩</button>
+        <button type="button" class="msg-act" data-act="react" data-id="${m.id}" title="Reacție">😊</button>
+        ${delBtn}
+      </div>
+    </div>`;
+  }).join('');
+  const list=bubbles||`<div class="dc-empty">Niciun mesaj încă. Scrie primul!</div>`;
   const css=`<style>
-.tc{display:grid;grid-template-columns:1fr 270px;max-width:1080px;margin:18px auto;border:1px solid var(--line,#3E1920);border-radius:18px;background:var(--card,#170B0E);overflow:hidden}
-.tc-main{display:flex;flex-direction:column;min-width:0}
-.tc-head{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--line,#3E1920);font-weight:600}
-.tc-dot{width:9px;height:9px;border-radius:50%;background:#45d483;display:inline-block;box-shadow:0 0 10px #45d483}
-.tc-n{margin-left:auto;font-weight:400;font-size:13px;color:var(--muted,#D2ABB0)}
-.tc-body{height:56vh;min-height:320px;overflow-y:auto;padding:18px 16px;display:flex;flex-direction:column;gap:12px;background:radial-gradient(1200px 300px at 50% -100px,rgba(255,90,95,.07),transparent)}
-.cm{max-width:80%;display:flex;flex-direction:column;align-self:flex-start}
-.cm.me{align-self:flex-end;align-items:flex-end}
-.cm-name{font-size:12px;color:var(--muted,#D2ABB0);margin:0 6px 5px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.cm-t{opacity:.65}
-.cm-del{background:none;border:none;color:#FF5A5F;font-size:11px;cursor:pointer;padding:0;opacity:.8}
-.cm-b{padding:11px 15px;border-radius:16px 16px 16px 5px;background:var(--bg2,#220B10);border:1px solid var(--line,#3E1920);white-space:pre-wrap;word-break:break-word;line-height:1.45}
-.cm.me .cm-b{background:linear-gradient(135deg,#FF5A5F,#FF8A5B);color:#fff;border:none;border-radius:16px 16px 5px 16px}
-.cm-empty{text-align:center;color:var(--muted,#D2ABB0);padding:50px 10px}
+.dc-wrap{display:grid;grid-template-columns:1fr 240px;max-width:1180px;margin:12px auto;border-radius:8px;overflow:hidden;background:#313338;box-shadow:0 8px 30px rgba(0,0,0,.35);height:calc(100vh - 170px);min-height:520px}
+.dc-main{display:flex;flex-direction:column;min-width:0;background:#313338}
+.dc-head{height:48px;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid #1e1f22;background:#313338;flex:0 0 auto}
+.dc-head .hash{color:#80848e;font-size:20px;font-weight:500}
+.dc-head .title{color:#f2f3f5;font-size:16px;font-weight:600}
+.dc-head .count{margin-left:auto;color:#b5bac1;font-size:13px}
+.dc-body{flex:1;overflow-y:auto;padding:8px 0 8px 0;background:#313338;scroll-behavior:smooth}
+.dc-body::-webkit-scrollbar{width:8px}
+.dc-body::-webkit-scrollbar-thumb{background:#1a1b1e;border-radius:4px}
+.msg{display:grid;grid-template-columns:40px 1fr;gap:16px;padding:2px 16px 2px 16px;position:relative}
+.msg:hover{background:rgba(4,4,5,0.07)}
+.msg.compact{grid-template-columns:40px 1fr;padding:0 16px 0 16px}
+.msg-av{width:40px;height:40px;border-radius:50%;overflow:hidden;display:grid;place-items:center;color:#fff;font-weight:500;font-size:14px;flex:0 0 auto;margin-top:2px}
+.dc-av{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:500;font-size:14px}
+.dc-av-img{width:40px;height:40px;border-radius:50%;object-fit:cover}
+.msg-av img{width:40px;height:40px;border-radius:50%;object-fit:cover}
+.msg-content{min-width:0}
+.msg-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:2px}
+.msg-name{font-size:16px;font-weight:500;cursor:default}
+.msg-rank{font-size:10px}
+.msg-time{color:#949ba4;font-size:12px;font-weight:400}
+.msg-body{color:#dbdee1;font-size:16px;line-height:1.375;white-space:pre-wrap;word-break:break-word}
+.msg-reply{display:flex;align-items:center;gap:6px;margin:2px 0 4px;padding-left:2px;font-size:13px;color:#b5bac1}
+.msg-reply .reply-icon{color:#b5bac1}
+.msg-reply .reply-name{color:#00a8fc;font-weight:500;margin-right:4px}
+.msg-reply .reply-body{color:#949ba4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px}
+.msg-time-hover{position:absolute;left:16px;top:2px;color:#949ba4;font-size:10px;opacity:0;width:40px;text-align:center}
+.msg.compact:hover .msg-time-hover{opacity:1}
+.rx-row{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.rx-pill{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 6px;border-radius:8px;background:#2b2d31;border:1px solid #1e1f22;color:#dbdee1;font-size:14px;cursor:pointer;transition:background .1s,border-color .1s}
+.rx-pill:hover{background:#35373c;border-color:#4e5058}
+.rx-pill.mine{background:rgba(88,101,242,.15);border-color:#5865f2}
+.rx-pill span{font-size:12px;color:#b5bac1}
+.msg-actions{position:absolute;right:16px;top:-14px;display:none;gap:2px;background:#2b2d31;border:1px solid #1e1f22;border-radius:4px;padding:2px;box-shadow:0 4px 8px rgba(0,0,0,.3)}
+.msg:hover .msg-actions{display:flex}
+.msg-act{background:transparent;border:none;color:#b5bac1;cursor:pointer;padding:4px 6px;border-radius:3px;font-size:14px;line-height:1}
+.msg-act:hover{background:#383a40;color:#dbdee1}
+.dc-empty{color:#949ba4;padding:40px 16px;text-align:center}
+.dc-side{background:#2b2d31;border-left:1px solid #1e1f22;display:flex;flex-direction:column;min-width:0}
+.dc-side h4{margin:0;padding:12px 16px;font-size:12px;font-weight:700;color:#949ba4;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid #1e1f22;display:flex}
+.dc-side h4 span{margin-left:auto;color:#949ba4;font-weight:400}
+.dc-users{overflow-y:auto;padding:8px 8px;flex:1}
+.dc-usr{display:flex;gap:10px;align-items:center;padding:6px 8px;border-radius:4px}
+.dc-usr:hover{background:#35373c}
+.dc-side-av{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:500;font-size:12px;flex:0 0 auto;overflow:hidden}
+.dc-side-av img{width:32px;height:32px;border-radius:50%;object-fit:cover}
+.dc-un{min-width:0;flex:1}
+.dc-un b{font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dc-ub{display:flex;gap:4px;flex-wrap:wrap;margin-top:2px}
 .bd{font-size:10px;letter-spacing:.4px;text-transform:uppercase;border:1px solid;border-radius:999px;padding:1px 7px;line-height:1.5;white-space:nowrap}
-.tc-form{display:flex;gap:8px;align-items:flex-end;padding:12px;border-top:1px solid var(--line,#3E1920);position:relative}
-.tc-form textarea{flex:1;margin:0;min-height:46px;max-height:140px;resize:none;border-radius:14px}
-.tc-form .send{width:auto;padding:0 22px;height:46px;border-radius:14px}
-.tc-emoji{position:relative}
-.tc-emoji>button{width:46px;height:46px;font-size:21px;line-height:1;background:transparent;border:1px solid var(--line,#3E1920);border-radius:14px;cursor:pointer;padding:0}
-.tc-pop{display:none;position:absolute;bottom:58px;left:0;background:var(--card,#170B0E);border:1px solid var(--line,#3E1920);border-radius:14px;padding:8px;width:272px;flex-wrap:wrap;gap:2px;z-index:20;box-shadow:0 10px 30px rgba(0,0,0,.5)}
-.tc-pop.on{display:flex}
-.tc-pop button{background:transparent;border:none;font-size:20px;line-height:1;cursor:pointer;width:38px;height:38px;border-radius:9px;padding:0}
-.tc-pop button:hover{background:var(--bg2,#220B10)}
-.tc-side{border-left:1px solid var(--line,#3E1920);display:flex;flex-direction:column;min-width:0}
-.tc-side h4{margin:0;padding:13px 14px;border-bottom:1px solid var(--line,#3E1920);font-size:14px;display:flex}
-.tc-side h4 span{margin-left:auto;color:var(--muted,#D2ABB0);font-weight:400}
-.tc-users{overflow-y:auto;max-height:56vh;padding:8px}
-.usr{display:flex;gap:9px;align-items:flex-start;padding:8px;border-radius:10px}
-.usr:hover{background:var(--bg2,#220B10)}
-.udot{width:8px;height:8px;border-radius:50%;margin-top:5px;flex:0 0 auto}
-.un{min-width:0}
-.un b{font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ub{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
-@media(max-width:820px){.tc{grid-template-columns:1fr}.tc-side{border-left:none;border-top:1px solid var(--line,#3E1920)}.tc-users{max-height:220px}}
+.dc-composer-wrap{padding:0 16px 16px 16px;background:#313338;flex:0 0 auto}
+.dc-reply-bar{display:none;align-items:center;gap:8px;padding:8px 12px;margin-bottom:8px;background:#2b2d31;border-radius:8px;font-size:13px;color:#b5bac1}
+.dc-reply-bar.on{display:flex}
+.dc-reply-bar b{color:#dbdee1}
+.dc-reply-bar .cancel{margin-left:auto;background:transparent;border:none;color:#b5bac1;cursor:pointer;font-size:16px}
+.dc-composer{display:flex;align-items:flex-end;gap:8px;background:#383a40;border-radius:8px;padding:0 8px 0 4px;min-height:44px}
+.dc-composer textarea{flex:1;background:transparent;border:none;outline:none;color:#dbdee1;font-size:16px;line-height:1.375;padding:11px 8px;resize:none;max-height:180px;font-family:inherit}
+.dc-composer textarea::placeholder{color:#6d6f78}
+.dc-emoji-btn{width:36px;height:36px;background:transparent;border:none;color:#b5bac1;cursor:pointer;font-size:20px;border-radius:4px;flex:0 0 auto}
+.dc-emoji-btn:hover{color:#dbdee1;background:#313338}
+.dc-send{height:36px;padding:0 12px;margin:4px 0;background:#5865f2;border:none;border-radius:4px;color:#fff;font-weight:500;cursor:pointer;font-size:14px;flex:0 0 auto}
+.dc-send:hover{background:#4752c4}
+.dc-pop{display:none;position:fixed;background:#2b2d31;border:1px solid #1e1f22;border-radius:8px;padding:8px;width:300px;flex-wrap:wrap;gap:2px;z-index:50;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.dc-pop.on{display:flex}
+.dc-pop button{background:transparent;border:none;font-size:20px;line-height:1;cursor:pointer;width:36px;height:36px;border-radius:4px;padding:0}
+.dc-pop button:hover{background:#35373c}
+@media(max-width:820px){.dc-wrap{grid-template-columns:1fr;height:calc(100vh - 160px)}.dc-side{display:none}}
 </style>`;
   const body=`
 ${css}
-<h1>Chat clienți</h1>
-${muted(q.user)?`<p class='err'>Ai chat-ul oprit temporar de admin. Poți citi, dar nu scrie.</p>`:``}
-<div class='tc'>
-  <div class='tc-main'>
-    <div class='tc-head'><span class='tc-dot'></span> Chat general<span class='tc-n'>${rows.length} mesaje</span></div>
-    <div class='tc-body' id='tcbody'>${list}</div>
-    ${muted(q.user)?``:`<form id='tcform' method='post' action='/chat' class='tc-form'>
-      <div class='tc-emoji'><button type='button' id='tcebtn' title='Emoji'>😊</button><div class='tc-pop' id='tcpop'>${emo}</div></div>
-      <textarea name='body' id='tcin' maxlength='1000' placeholder='Scrie un mesaj…' required></textarea>
-      <button class='send' type='submit'>Trimite</button>
-    </form>`}
+<div class="dc-wrap">
+  <div class="dc-main">
+    <div class="dc-head"><span class="hash">#</span><span class="title">chat-general</span><span class="count">${rows.length} mesaje</span></div>
+    <div class="dc-body" id="dcbody">${list}</div>
+    ${muted(q.user)?`<p class='err' style='margin:8px 16px'>Ai chat-ul oprit temporar de admin. Poți citi, dar nu scrie.</p>`:`
+    <div class="dc-composer-wrap">
+      <div class="dc-reply-bar" id="replyBar"><span>↩ Răspunde la <b id="replyName"></b>: <span id="replyText"></span></span><button class="cancel" type="button" id="cancelReply">✕</button></div>
+      <form id="dcform" method="post" action="/chat" class="dc-composer">
+        <input type="hidden" name="reply_to" id="reply_to">
+        <button type="button" class="dc-emoji-btn" id="dcemojibtn" title="Emoji">😊</button>
+        <textarea name="body" id="dcin" maxlength="1000" placeholder="Scrie un mesaj în #chat-general" required rows="1"></textarea>
+        <button type="submit" class="dc-send">Trimite</button>
+      </form>
+    </div>`}
   </div>
-  <aside class='tc-side'>
+  <aside class="dc-side">
     <h4>Membri <span>${us.length}</span></h4>
-    <div class='tc-users'>${side}</div>
+    <div class="dc-users">${side}</div>
   </aside>
 </div>
+<div class="dc-pop" id="dcpop">${emo}</div>
+<div class="dc-pop" id="rxpop">${emo}</div>
 <script>
 (function(){
-  var b=document.getElementById('tcbody');if(!b)return;
+  var b=document.getElementById('dcbody');if(!b)return;
   b.scrollTop=b.scrollHeight;
-  var t=document.getElementById('tcin'),f=document.getElementById('tcform');
-  var p=document.getElementById('tcpop'),e=document.getElementById('tcebtn');
-  if(e&&p){
-    e.addEventListener('click',function(ev){ev.preventDefault();p.classList.toggle('on')});
-    Array.prototype.forEach.call(p.querySelectorAll('button'),function(x){
-      x.addEventListener('click',function(ev){ev.preventDefault();if(t){t.value+=x.textContent;t.focus()}p.classList.remove('on')});
-    });
-  }
+  var t=document.getElementById('dcin'),f=document.getElementById('dcform');
+  var pop=document.getElementById('dcpop'),rxpop=document.getElementById('rxpop');
+  var emojibtn=document.getElementById('dcemojibtn');
+  if(emojibtn&&pop){emojibtn.addEventListener('click',function(ev){ev.preventDefault();var r=emojibtn.getBoundingClientRect();pop.style.left=(r.left)+'px';pop.style.top=(r.top-300)+'px';pop.classList.toggle('on');rxpop.classList.remove('on')});}
+  function insertEmoji(e){if(t){t.value+=e;t.focus();autoSize();}pop.classList.remove('on');}
+  Array.prototype.forEach.call(pop.querySelectorAll('button'),function(x){x.addEventListener('click',function(ev){ev.preventDefault();insertEmoji(x.textContent)})});
   if(t&&f){
     t.addEventListener('keydown',function(ev){if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();if(t.value.trim())f.submit()}});
+    t.addEventListener('input',autoSize);
   }
+  function autoSize(){if(!t)return;t.style.height='auto';t.style.height=Math.min(t.scrollHeight,180)+'px';}
+  // reply handling
+  var replyTo=document.getElementById('reply_to');
+  var replyBar=document.getElementById('replyBar');
+  function setReply(id){
+    if(!replyTo||!replyBar)return;
+    replyTo.value=id;
+    var msg=document.querySelector('.msg[data-id="'+id+'"]');
+    var name=msg? (msg.querySelector('.msg-name')||{}).textContent : '';
+    var body=msg? (msg.querySelector('.msg-body')||{}).textContent : '';
+    var rn=document.getElementById('replyName'),rt=document.getElementById('replyText');
+    if(rn)rn.textContent=name||'';
+    if(rt)rt.textContent=(body||'').slice(0,80);
+    replyBar.classList.add('on');
+  }
+  function clearReply(){if(replyTo)replyTo.value='';if(replyBar)replyBar.classList.remove('on');}
+  var cancelBtn=document.getElementById('cancelReply');if(cancelBtn)cancelBtn.addEventListener('click',clearReply);
+  // react handling
+  var reactTarget=null;
+  function openReact(msgId,btn){
+    reactTarget=msgId;
+    var r=btn.getBoundingClientRect();
+    rxpop.style.left=r.left+'px';
+    rxpop.style.top=(r.top-300)+'px';
+    rxpop.classList.add('on');
+    pop.classList.remove('on');
+  }
+  Array.prototype.forEach.call(rxpop.querySelectorAll('button'),function(x){
+    x.addEventListener('click',function(ev){
+      ev.preventDefault();
+      if(reactTarget){
+        var fd=new URLSearchParams();fd.append('emoji',x.textContent);
+        fetch('/chat/'+reactTarget+'/react',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:fd.toString()}).then(function(){location.reload()});
+        reactTarget=null;rxpop.classList.remove('on');
+      } else {
+        insertEmoji(x.textContent);
+      }
+    });
+  });
+  // delegated clicks
+  document.addEventListener('click',function(ev){
+    var rb=ev.target.closest('[data-act="reply"]');
+    if(rb){ev.preventDefault();setReply(rb.getAttribute('data-id'));return;}
+    var rc=ev.target.closest('[data-act="react"]');
+    if(rc){ev.preventDefault();openReact(rc.getAttribute('data-id'),rc);return;}
+    var rd=ev.target.closest('[data-act="del"]');
+    if(rd){ev.preventDefault();if(confirm('Ștergi mesajul?')){fetch('/chat/'+rd.getAttribute('data-id')+'/sterge',{method:'POST'}).then(function(){location.reload()})}return;}
+    var rp=ev.target.closest('.rx-pill');
+    if(rp){ev.preventDefault();var fd=new URLSearchParams();fd.append('emoji',rp.getAttribute('data-emoji'));fetch('/chat/'+rp.getAttribute('data-msg')+'/react',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:fd.toString()}).then(function(){location.reload()});return;}
+    // close popovers when clicking outside
+    if(!ev.target.closest('#dcpop')&&!ev.target.closest('#rxpop')&&!ev.target.closest('.dc-emoji-btn')&&!ev.target.closest('[data-act="react"]')){
+      pop.classList.remove('on');rxpop.classList.remove('on');
+    }
+  });
+  // auto reload
   setInterval(function(){
     if(t&&document.activeElement===t&&t.value)return;
     var near=b.scrollHeight-b.scrollTop-b.clientHeight<120;
@@ -506,9 +678,25 @@ ${muted(q.user)?`<p class='err'>Ai chat-ul oprit temporar de admin. Poți citi, 
 });
 app.post('/chat',need,async(q,r)=>{
   if(muted(q.user))return r.redirect('/chat');
-  const b=String(q.body.body||'').trim().slice(0,1000);if(b)await ins(`INSERT INTO messages(user_id,body,created_at) VALUES(?,?,?)`,q.user.id,b,ts());
+  const b=String(q.body.body||'').trim().slice(0,1000);
+  const replyTo=+q.body.reply_to||null;
+  if(b)await ins(`INSERT INTO messages(user_id,body,created_at,parent_id) VALUES(?,?,?,?)`,q.user.id,b,ts(),replyTo||null);
   r.redirect('/chat');
 });
+app.post('/chat/:id/react',need,async(q,r)=>{
+  const mid=+q.params.id;
+  const emoji=String(q.body.emoji||'').trim().slice(0,8);
+  if(!emoji||!mid)return r.sendStatus(400);
+  const existing=await q1(`SELECT id FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?`,mid,q.user.id,emoji);
+  if(existing)await run(`DELETE FROM message_reactions WHERE id=?`,existing.id);
+  else await ins(`INSERT INTO message_reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)`,mid,q.user.id,emoji,ts());
+  r.json({ok:true});
+});
+app.post('/chat/:id/sterge',need,adm,async(q,r)=>{
+  await run(`UPDATE messages SET deleted=1,deleted_by=? WHERE id=?`,q.user.id,q.params.id);
+  r.redirect('/chat');
+});
+
 app.post('/admin/chat/:id/sterge',adm,async(q,r)=>{await run(`UPDATE messages SET deleted=1,deleted_by=? WHERE id=?`,q.user.id,q.params.id);r.redirect('/admin/chat')});
 app.get('/tickete',need,async(q,r)=>{
   const ts1=await qa(`SELECT * FROM tickets WHERE user_id=? ORDER BY id DESC`,q.user.id);
