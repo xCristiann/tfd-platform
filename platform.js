@@ -164,12 +164,14 @@ app.get('/semnale/:plan',async(q,r)=>{
   }else{
     b+=`<div class='card' style='max-width:520px;margin:20px 0'><b class='pr'>${esc(S[P.p]||'0')} ${esc(S.sig_currency||'EUR')} / ${esc(S[P.d]||'30')} zile</b><p>Abonează-te ca să vezi semnalele pe ${planName(S,P)} imediat ce apar.</p>`;
     b+=u?`<form method=post action='/semnale/${P.k}/cumpara'><button class='btn'>Abonează-te</button></form>`:`<p class='mut'><a href='/login'>Intră în cont</a> sau <a href='/register'>creează cont</a> ca să te abonezi.</p>`;
-    b+=`</div>`;
+    b+=`<p class='mut'>Chatul cu semnalele ${esc(S[P.t]||P.k)} se deblochează imediat după abonare.</p></div>`;
   }
+  if(act){
   const ns=await qa(`SELECT * FROM signotes WHERE plan=? ORDER BY id DESC LIMIT 100`,P.k);
   b+=`<h2>${esc(S[P.t]||P.k)} · chat semnale</h2><p class='mut'>Aici rămân permanent semnalele și mesajele pentru ${planName(S,P)}. Doar adminul le publică sau le editează.</p>`;
   if(isAdm(q.user))b+=`<form method=post action='/admin/signotes/${P.k}/adauga' class='f'><textarea name='body' maxlength='4000' placeholder='Scrie un semnal pentru ${planName(S,P)}…' required></textarea><button>Publică semnalul</button></form>`;
   b+=`<div class='grid' style='grid-template-columns:1fr;gap:12px'>${ns.map(n=>`<article class='card'><div class='txt' style='white-space:pre-wrap'>${esc(n.body)}</div><div class='mut' style='margin-top:8px'>${esc(String(n.created_at||'').slice(0,16))}${isAdm(q.user)?` · <a href='/admin/signotes/${n.id}'>editează</a>`:''}</div>${isAdm(q.user)?`<form method=post action='/admin/signotes/${n.id}/sterge' onsubmit='return confirm("Ștergi semnalul?")'><button class='btn'>Șterge</button></form>`:''}</article>`).join('')||`<p class='mut'>Niciun semnal publicat încă.</p>`}</div>`;
+  }
   b+=`<p><a class='btn' href='/semnale'>Vezi toate planurile</a></p>`;
   r.send(page(q,'Semnale - '+(S[P.t]||P.k),b));
 });
