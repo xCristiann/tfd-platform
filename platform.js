@@ -19,23 +19,10 @@ app.post('/stripe/webhook',express.raw({type:'application/json'}),async(q,r)=>{
   if(ev.type==='checkout.session.completed'){
     const s=(ev.data&&ev.data.object)||{},m=s.metadata||{};
     if(s.payment_status==='paid'&&m.user_id){
-      const ref='stripe:'+s.id,dup=await q1(`SELECT 1 x FROM payments WHERE note=?`,ref);
-      if(!dup){
+      try{
         const amount=Math.round(((+s.amount_total||0)/100)*100)/100;
-        const code=String(m.coupon||'').trim().toUpperCase().slice(0,40);
-        if(m.kind==='curs'&&m.course_id){
-          await ins(`INSERT INTO payments(user_id,course_id,amount,status,kind,note,coupon) VALUES(?,?,?,?,?,?,?)`,+m.user_id,+m.course_id,amount,'platit','curs',ref,code||null);
-          await run(`INSERT INTO access(user_id,course_id,source) VALUES(?,?,?) ON CONFLICT DO NOTHING`,+m.user_id,+m.course_id,'stripe');
-          if(code)await run(`UPDATE coupons SET uses=uses+1 WHERE code=?`,code);
-        }else{
-          const P=PLANS.find(x=>x.k===m.plan),u=P?await q1(`SELECT * FROM users WHERE id=?`,+m.user_id):null;
-          if(u){
-            await run(`UPDATE users SET ${P.f}=? WHERE id=?`,until(u[P.f],Math.max(1,+m.days||30)),u.id);
-            await ins(`INSERT INTO payments(user_id,amount,status,kind,note,coupon) VALUES(?,?,?,?,?,?)`,u.id,amount,'platit','semnal',ref,code||null);
-            if(code)await run(`UPDATE coupons SET uses=uses+1 WHERE code=?`,code);
-          }
-        }
-      }
+        await settlePaid(m.user_id,m,'stripe:'+s.id,amount);
+      }catch(e){console.error('Stripe webhook:',e)}
     }
   }
   r.json({received:true});
@@ -145,6 +132,52 @@ const buyBox=o=>{
   return `<div class='card' style='max-width:560px;margin:20px 0'>${priceHtml}${o.note?`<p>${o.note}</p>`:''}${o.err?`<p class='err' style='margin:0'>${esc(o.err)}</p>`:''}${apply}${buy}</div>`;
 };
 const PLANS=[{k:'gold',f:'sig_gold_until',t:'sig_gold_title',p:'sig_gold_price',d:'sig_gold_days',x:'sig_gold_desc'},{k:'platinum',f:'sig_platinum_until',t:'sig_platinum_title',p:'sig_platinum_price',d:'sig_platinum_days',x:'sig_platinum_desc'}];
+const grantAccess=async(uid,cid)=>{
+  if(!uid||!cid)return false;
+  const dup=await q1(`SELECT 1 x FROM access WHERE user_id=? AND course_id=?`,+uid,+cid);
+  if(!dup)await run(`INSERT INTO access(user_id,course_id,source) VALUES(?,?,?) ON CONFLICT DO NOTHING`,+uid,+cid,'stripe');
+  return true;
+};
+const stripeSession=async id=>{
+  const k=stripeKey();if(!k||!id)return null;
+  try{
+    const res=await fetch('https://api.stripe.com/v1/checkout/sessions/'+encodeURIComponent(String(id)),{headers:{Authorization:'Bearer '+k}});
+    if(!res.ok)return null;
+    return await res.json();
+  }catch(e){console.error('Stripe verificare:',e);return null}
+};
+const settlePaid=async(uid,m,ref,amount)=>{
+  m=m||{};
+  const code=String(m.coupon||'').trim().toUpperCase().slice(0,40);
+  const dup=await q1(`SELECT 1 x FROM payments WHERE note=?`,ref);
+  if(m.kind==='curs'&&m.course_id){
+    if(!dup){
+      await ins(`INSERT INTO payments(user_id,course_id,amount,status,kind,note,coupon) VALUES(?,?,?,?,?,?,?)`,+uid,+m.course_id,amount,'platit','curs',ref,code||null);
+      if(code)await run(`UPDATE coupons SET uses=uses+1 WHERE code=?`,code);
+    }
+    await grantAccess(uid,m.course_id);
+    return true;
+  }
+  const P=PLANS.find(x=>x.k===m.plan);
+  if(!P)return false;
+  const u=await q1(`SELECT * FROM users WHERE id=?`,+uid);
+  if(!u)return false;
+  if(!dup){
+    await run(`UPDATE users SET ${P.f}=? WHERE id=?`,until(u[P.f],Math.max(1,+m.days||30)),u.id);
+    await ins(`INSERT INTO payments(user_id,amount,status,kind,note,coupon) VALUES(?,?,?,?,?,?)`,u.id,amount,'platit','semnal',ref,code||null);
+    if(code)await run(`UPDATE coupons SET uses=uses+1 WHERE code=?`,code);
+  }
+  return true;
+};
+const verifySess=async(q)=>{
+  const id=String((q.query&&q.query.sess)||'').slice(0,200);
+  if(!id||!q.user)return false;
+  const s=await stripeSession(id);
+  if(!s)return false;
+  const m=s.metadata||{};
+  if(s.payment_status!=='paid'||String(m.user_id)!==String(q.user.id))return false;
+  try{return await settlePaid(q.user.id,m,'stripe:'+s.id,Math.round((+s.amount_total||0))/100)}catch(e){console.error('Verificare plată:',e);return false}
+};
 const embed=u=>{if(!u)return'';const m=String(u).match(/youtube\.com\/watch\?v=([\w-]+)|youtu\.be\/([\w-]+)/);if(m)u='https://www.youtube.com/embed/'+(m[1]||m[2]);if(!/^https?:\/\//.test(u))return'';return /\.(mp4|webm)(\?|$)/.test(u)?`<video controls controlsList='nodownload' src='${esc(u)}'></video>`:`<iframe src='${esc(u)}' allowfullscreen allow='autoplay;fullscreen;picture-in-picture'></iframe>`};
 const vids=u=>String(u||'').split(/\s+/).filter(Boolean).map(x=>`<div class='vid'>${embed(x)}</div>`).join('');
 const priceTxt=c=>c.price>0?esc(c.price+' '+c.currency):'Preț în curând';
@@ -155,7 +188,7 @@ const stripePay=async(q,r,o)=>{
   if(!k)return false;
   const body=new URLSearchParams({
     mode:'payment',
-    success_url:baseUrl(q)+o.okUrl,
+    success_url:baseUrl(q)+o.okUrl+(String(o.okUrl||'').includes('?')?'&':'?')+'sess={CHECKOUT_SESSION_ID}',
     cancel_url:baseUrl(q)+o.cancelUrl,
     client_reference_id:String(q.user.id)+':'+o.kind+':'+o.id,
     'line_items[0][quantity]':'1',
@@ -188,11 +221,23 @@ const page=(q,t,b)=>`<!doctype html><html lang='ro'><head><meta charset='utf-8'>
 .ft .cp{opacity:.65}
 </style></head><body><div id='tfdglow' aria-hidden='true'></div><header class='top'><a class='brand' href='/'>The Funded Diaries</a><nav><a href='/cursuri'>Cursuri</a><a href='/semnale'>Semnale</a>${q.user?`<a href='/cont'>Cont</a><a href='/live'>Live</a><a href='/chat'>Chat</a><a href='/tickete'>Tickete</a>${isAdm(q.user)?`<a href='/admin'>Admin</a>`:''}<a href='/logout'>Ieșire</a>`:`<a href='/login'>Autentificare</a><a href='/register'>Cont nou</a>`}</nav></header><main>${b}</main><footer class='ft'><div>Tranzacționarea Forex și a instrumentelor cu efect de levier implică un risc ridicat de pierdere a capitalului. Conținutul platformei este exclusiv educațional și nu constituie sfat financiar, recomandare de investiții sau garanție de profit.</div><nav><a href='/termeni'>Termeni și condiții</a><a href='/termeni#disclaimer'>Disclaimer de risc</a><a href='/termeni#confidentialitate'>Confidențialitate</a><a href='/termeni#refund'>Rambursare</a><a href='/termeni#contact'>Contact</a></nav><div class='cp'>© ${new Date().getUTCFullYear()} The Funded Diaries. Toate drepturile rezervate.</div></footer><script>(function(){var r=document.documentElement;if(window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches)return;addEventListener('mousemove',function(e){r.style.setProperty('--mx',e.clientX+'px');r.style.setProperty('--my',e.clientY+'px')},{passive:true})})();</script></body></html>`;
 const tbl=(h,r)=>`<div class='tw'><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${r.map(x=>`<tr>${x.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')||`<tr><td colspan=${h.length}>Nimic încă</td></tr>`}</tbody></table></div>`;
+const authCss=`<style>
+.authbox{max-width:470px;margin:40px auto 56px;padding:32px 30px;border:1px solid var(--line,#3E1920);border-radius:18px;background:var(--card,#170B0E);box-shadow:0 24px 60px rgba(0,0,0,.35);text-align:center}
+.authbox h1{margin:0 0 8px}
+.authbox .sub{color:var(--muted,#D2ABB0);font-size:15px;margin:0 0 22px}
+.authbox form{display:flex;flex-direction:column;gap:12px;margin:0;text-align:left}
+.authbox form input{width:100%!important;box-sizing:border-box;margin:0!important;text-align:center}
+.authbox form label{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.5;text-align:left}
+.authbox form label input{width:auto!important;min-width:17px;margin:3px 0 0!important}
+.authbox form button{width:100%!important;margin-top:6px}
+.authbox .foot{margin:20px 0 0;font-size:14px;color:var(--muted,#D2ABB0)}
+@media(max-width:560px){.authbox{margin:18px 10px 32px;padding:22px 16px;border-radius:14px}}
+</style>`;
 const anav=`<div class='sub'><a href='/admin'>Panou</a><a href='/admin/cursuri'>Cursuri</a><a href='/admin/semnale'>Semnale</a><a href='/admin/cupoane'>Cupoane</a><a href='/admin/clienti'>Clienți</a><a href='/admin/chat'>Chat</a><a href='/admin/tickete'>Tickete</a><a href='/admin/live'>Live</a></div>`;
 const cardHtml=(c,own)=>`<div class='card'>${c.cover_url?`<img class='cover' src='${esc(c.cover_url)}' alt=''>`:''}<h3>${esc(c.title)}</h3><p>${esc(c.subtitle||c.description)}</p><b class='pr'>${priceTxt(c)}</b><a class='btn' href='${courseUrl(c)}' style='text-align:center'>Vezi cursul</a>${own?`<a class='btn' href='/curs/${esc(c.slug||c.id)}' style='text-align:center'>Deschide cursul</a>`:''}${!own&&c.price>0?`<form method=post action='/cumpara/${c.id}'><input type='hidden' name='coupon' value=''><button class='btn'>Cumpără acum</button></form>`:''}</div>`;
 const getCourse=async p=>/^\d+$/.test(String(p))?await q1(`SELECT * FROM courses WHERE id=?`,p):await q1(`SELECT * FROM courses WHERE slug=?`,String(p));
 const att=new Map();
-app.get('/register',async(q,r)=>r.send(page(q,'Cont nou',`<h1>Cont nou</h1>${q.query.e?`<p class='err'>${esc(q.query.e)}</p>`:''}<form method=post class='f'><input name='name' placeholder='Nume' autocomplete='family-name' required><input name='surname' placeholder='Prenume' autocomplete='given-name' required><input name='email' type='email' placeholder='Adresă de email' autocomplete='email' required><input name='street' placeholder='Strada și numărul' autocomplete='street-address' required><input name='city' placeholder='Orașul' autocomplete='address-level2' required><input name='country' placeholder='Țara' autocomplete='country-name' required><input name='pass' type='password' minlength='8' placeholder='Parolă (min. 8)' autocomplete='new-password' required><label style='display:flex;gap:9px;align-items:flex-start;font-size:15px'><input type='checkbox' name='terms' value='1' required style='width:auto;min-width:16px;margin-top:3px'><span>Am citit și accept <a href='/termeni' target='_blank' rel='noopener'>Termenii și condițiile</a> platformei.</span></label><button>Creează cont</button></form>`)));
+app.get('/register',async(q,r)=>r.send(page(q,'Cont nou',`${authCss}<div class='authbox'><h1>Cont nou</h1><p class='sub'>Creează-ți contul în câteva secunde.</p>${q.query.e?`<p class='err'>${esc(q.query.e)}</p>`:''}<form method=post class='f'><input name='name' placeholder='Nume' autocomplete='family-name' required><input name='surname' placeholder='Prenume' autocomplete='given-name' required><input name='email' type='email' placeholder='Adresă de email' autocomplete='email' required><input name='street' placeholder='Strada și numărul' autocomplete='street-address' required><input name='city' placeholder='Orașul' autocomplete='address-level2' required><input name='country' placeholder='Țara' autocomplete='country-name' required><input name='pass' type='password' minlength='8' placeholder='Parolă (min. 8)' autocomplete='new-password' required><input name='pass2' type='password' minlength='8' placeholder='Repetă parola' autocomplete='new-password' required><label><input type='checkbox' name='terms' value='1' required><span>Am citit și accept <a href='/termeni' target='_blank' rel='noopener'>Termenii și condițiile</a> platformei.</span></label><button>Creează cont</button></form><p class='foot'>Ai deja cont? <a href='/login'>Autentifică-te</a></p></div>`)));
 app.post('/register',async(q,r)=>{
   const n=String(q.body.name||'').trim().slice(0,40),sn=String(q.body.surname||'').trim().slice(0,40),st=String(q.body.street||'').trim().slice(0,120),cy=String(q.body.city||'').trim().slice(0,60),co=String(q.body.country||'').trim().slice(0,60);
   const miss=[...(!n?['numele']:[]),...(!sn?['prenumele']:[]),...(!st?['strada']:[]),...(!cy?['orașul']:[]),...(!co?['țara']:[])];
@@ -200,11 +245,12 @@ app.post('/register',async(q,r)=>{
   if(!q.body.terms)return r.redirect('/register?e='+encodeURIComponent('Bifează că accepți termenii și condițiile.'));
   const e=String(q.body.email||'').trim().toLowerCase(),p=String(q.body.pass||'');
   if(!/^\S+@\S+\.\S+$/.test(e)||p.length<8)return r.redirect('/register?e='+encodeURIComponent('Email sau parolă invalide'));
+  if(p!==String(q.body.pass2||''))return r.redirect('/register?e='+encodeURIComponent('Parolele nu coincid. Scrie aceeași parolă de două ori.'));
   if(await q1(`SELECT 1 x FROM users WHERE email=?`,e))return r.redirect('/register?e='+encodeURIComponent('Email deja folosit'));
   const id=await ins(`INSERT INTO users(email,name,surname,street,city,country,terms_at,pass) VALUES(?,?,?,?,?,?,?,?)`,e,(n+' '+sn).slice(0,80),sn,st,cy,co,ts(),bcrypt.hashSync(p,10));
   q.session.uid=id;r.redirect('/cont');
 });
-app.get('/login',async(q,r)=>r.send(page(q,'Autentificare',`<h1>Autentificare</h1>${q.query.e?`<p class='err'>Date greșite sau cont blocat</p>`:''}<form method=post class='f'><input name='email' type='email' placeholder='Email' required><input name='pass' type='password' placeholder='Parolă' required><button>Intră</button></form><p><a href='/register'>Nu ai cont? Creează unul</a></p>`)));
+app.get('/login',async(q,r)=>r.send(page(q,'Autentificare',`${authCss}<div class='authbox'><h1>Autentificare</h1><p class='sub'>Intră în contul tău The Funded Diaries.</p>${q.query.e?`<p class='err'>Date greșite sau cont blocat</p>`:''}<form method=post class='f'><input name='email' type='email' placeholder='Email' autocomplete='email' required><input name='pass' type='password' placeholder='Parolă' autocomplete='current-password' required><button>Intră</button></form><p class='foot'>Nu ai cont? <a href='/register'>Creează unul</a></p></div>`)));
 app.post('/login',async(q,r)=>{
   const k=q.ip,a=att.get(k)||{n:0,t:Date.now()};if(Date.now()-a.t>9e5){a.n=0;a.t=Date.now()}
   if(a.n>=8)return r.status(429).send('Prea multe încercări. Reîncearcă peste 15 minute.');
@@ -235,6 +281,7 @@ app.get('/cursuri',async(q,r)=>{const cs=await qa(`SELECT * FROM courses WHERE p
   r.send(page(q,'Cursuri',`<h1>Cursuri</h1><p class='mut'>Alege un curs și cumpără accesul direct de pe card. Ai un cod de reducere? Îl poți introduce pe pagina cursului, înainte de plată.</p><div class='grid'>${cs.map(c=>cardHtml(c,owns.has(c.id))).join('')||`<p>Niciun curs încă.</p>`}</div>`))});
 app.get('/cursuri/:slug',async(q,r)=>{
   const c=await getCourse(q.params.slug);if(!c||(!c.published&&!isAdm(q.user)))return r.sendStatus(404);
+  if(q.query.sess&&await verifySess(q))return r.redirect(courseUrl(c));
   const ls=await qa(`SELECT title FROM lessons WHERE course_id=? ORDER BY position,id`,c.id),own=await hasCourse(q.user,c.id);
   const cv=await couponFor(q.query.cupon,'curs'),admin=isAdm(q.user);
   let buy='';
@@ -262,6 +309,7 @@ app.post('/cumpara/:id',need,async(q,r)=>{
   r.redirect('/curs/'+(c.slug||c.id));
 });
 app.get('/cont',need,async(q,r)=>{
+  if(q.query.sess&&await verifySess(q))return r.redirect('/cont?platit=1');
   const cs=await qa(`SELECT c.* FROM courses c JOIN access a ON a.course_id=c.id WHERE a.user_id=? ORDER BY c.sort_order,c.id`,q.user.id);
   const S=await SETS();
   const sg=PLANS.map(P=>`<p>${esc(S[P.t]||P.k)}: ${isAdm(q.user)||UPT(q.user[P.f])>Date.now()?'<b style="color:var(--a3)">activ până la '+esc(q.user[P.f])+' UTC</b>':'inactiv'}</p>`).join('');
@@ -291,6 +339,7 @@ app.get('/semnale',async(q,r)=>{
 });
 app.get('/semnale/:plan',async(q,r)=>{
   const P=PLANS.find(x=>x.k===String(q.params.plan));if(!P)return r.sendStatus(404);
+  if(q.query.sess&&await verifySess(q))return r.redirect('/semnale/'+P.k+'?platit=1');
   const S=await SETS(),u=q.user;
   const act=!!(u&&(isAdm(u)||UPT(u[P.f])>Date.now()));
   const cv=await couponFor(q.query.cupon,'semnal');
