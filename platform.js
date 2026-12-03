@@ -72,12 +72,13 @@ const DDL=[
 `ALTER TABLE messages ENABLE ROW LEVEL SECURITY`,
 `ALTER TABLE tickets ENABLE ROW LEVEL SECURITY`,
 `ALTER TABLE ticket_msgs ENABLE ROW LEVEL SECURITY`];
-const SEEDS=[['sig_enabled','1'],['sig_intro','Semnalele se trimit în timp real, pe Dow Jones Gold și Dow Jones Platinum. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.'],['sig_gold_title','Dow Jones Gold'],['sig_gold_price','49'],['sig_gold_days','30'],['sig_gold_desc','Semnale pe Dow Jones Gold: intrare, stop loss și ținte, la fiecare tranzacție.'],['sig_platinum_title','Dow Jones Platinum'],['sig_platinum_price','99'],['sig_platinum_days','30'],['sig_platinum_desc','Semnale pe Dow Jones Platinum: intrare, stop loss și ținte, la fiecare tranzacție.']];
+const SEEDS=[['sig_enabled','1'],['sig_intro','Semnalele se trimit în timp real pe indicele american Dow Jones, acestea includ entry price, TP și SL.'],['sig_gold_title','Dow Jones Gold'],['sig_gold_price','49'],['sig_gold_days','30'],['sig_gold_desc','Semnale pe Dow Jones Gold: intrare, stop loss și ținte, la fiecare tranzacție.'],['sig_platinum_title','Dow Jones Platinum'],['sig_platinum_price','99'],['sig_platinum_days','30'],['sig_platinum_desc','Semnale pe Dow Jones Platinum: intrare, stop loss și ținte, la fiecare tranzacție.']];
 async function migrate(){
   for(const s of DDL)await run(s);
   for(const [a,b] of [['Curs DowJones Gold','Curs Dow Jones Gold'],['Curs DowJones Platinum','Curs Dow Jones Platinum']])await run(`UPDATE courses SET title=? WHERE title=?`,b,a);
   for(const c of await qa(`SELECT id,title FROM courses WHERE slug IS NULL OR slug=''`))await run(`UPDATE courses SET slug=? WHERE id=?`,slugify(c.title),c.id);
   for(const [k,v] of SEEDS)await run(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT DO NOTHING`,k,v);
+  await run(`UPDATE settings SET value=? WHERE key='sig_intro' AND value=?`,'Semnalele se trimit în timp real pe indicele american Dow Jones, acestea includ entry price, TP și SL.','Semnalele se trimit în timp real, pe Dow Jones Gold și Dow Jones Platinum. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.');
 }
 let PR=null;
 const prep=()=>PR||(PR=(async()=>{await db.ensure();await migrate();})().catch(e=>{PR=null;console.error('Migrare:',e);throw e}));
@@ -293,7 +294,7 @@ app.get('/cursuri/:slug',async(q,r)=>{
   }else{
     buy=`<p class='mut'>Cursul va fi disponibil în curând.</p>`;
   }
-  r.send(page(q,c.title,`${c.cover_url?`<img class='cover' src='${esc(c.cover_url)}' alt=''>`:''}<h1>${esc(c.title)}</h1><p class='mut'>${esc(c.subtitle)}</p>${c.video_url?`<div class='vid'>${embed(c.video_url)}</div>`:''}<div class='txt'>${esc(c.long_description||c.description)}</div><h2>Ce conține</h2><ol class='lst'>${ls.map(l=>`<li>${esc(l.title)}</li>`).join('')}</ol>${buy}`))});
+  r.send(page(q,c.title,`${c.cover_url?`<img class='cover' src='${esc(c.cover_url)}' alt=''>`:''}<h1>${esc(c.title)}</h1><p class='mut'>${esc(c.subtitle)}</p><div class='txt'>${esc(c.long_description||c.description)}</div><h2>Ce conține</h2><ol class='lst'>${ls.map(l=>`<li>${esc(l.title)}</li>`).join('')}</ol>${buy}`))});
 app.post('/cumpara/:id',need,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
   if(!(c.price>0))return r.redirect(courseUrl(c));
@@ -449,7 +450,6 @@ app.get('/chat',need,async(q,r)=>{
   const body=`
 ${css}
 <h1>Chat clienți</h1>
-<p class='mut'>Chat general: toți clienții înregistrați văd și scriu aici.</p>
 ${muted(q.user)?`<p class='err'>Ai chat-ul oprit temporar de admin. Poți citi, dar nu scrie.</p>`:``}
 <div class='tc'>
   <div class='tc-main'>
