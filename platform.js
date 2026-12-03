@@ -72,13 +72,16 @@ const DDL=[
 `ALTER TABLE messages ENABLE ROW LEVEL SECURITY`,
 `ALTER TABLE tickets ENABLE ROW LEVEL SECURITY`,
 `ALTER TABLE ticket_msgs ENABLE ROW LEVEL SECURITY`];
-const SEEDS=[['sig_enabled','1'],['sig_intro','Semnalele se trimit în timp real pe indicele american Dow Jones, acestea includ entry price, TP și SL.'],['sig_gold_title','Dow Jones Gold'],['sig_gold_price','49'],['sig_gold_days','30'],['sig_gold_desc','Semnale pe Dow Jones Gold: intrare, stop loss și ținte, la fiecare tranzacție.'],['sig_platinum_title','Dow Jones Platinum'],['sig_platinum_price','99'],['sig_platinum_days','30'],['sig_platinum_desc','Semnale pe Dow Jones Platinum: intrare, stop loss și ținte, la fiecare tranzacție.']];
+const SEEDS=[['sig_enabled','1'],['sig_intro','Semnale pe Dow Jones Gold și Dow Jones Platinum, la ora 16:00, respectiv 13:10, ora României. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.'],['sig_gold_title','Dow Jones Gold'],['sig_gold_price','49'],['sig_gold_days','30'],['sig_gold_desc','Semnale Dow Jones Gold, de la ora 16:00, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. După activare primești încă un ordin stop, pe care îl plasezi din nou.'],['sig_platinum_title','Dow Jones Platinum'],['sig_platinum_price','99'],['sig_platinum_days','30'],['sig_platinum_desc','Semnale Dow Jones Platinum, de la ora 13:10, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. Ordinul neactivat se plasează din nou, cu un lot de 7 ori mai mare decât lotul ordinului activat.']];
 async function migrate(){
   for(const s of DDL)await run(s);
   for(const [a,b] of [['Curs DowJones Gold','Curs Dow Jones Gold'],['Curs DowJones Platinum','Curs Dow Jones Platinum']])await run(`UPDATE courses SET title=? WHERE title=?`,b,a);
   for(const c of await qa(`SELECT id,title FROM courses WHERE slug IS NULL OR slug=''`))await run(`UPDATE courses SET slug=? WHERE id=?`,slugify(c.title),c.id);
   for(const [k,v] of SEEDS)await run(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT DO NOTHING`,k,v);
-  await run(`UPDATE settings SET value=? WHERE key='sig_intro' AND value=?`,'Semnalele se trimit în timp real pe indicele american Dow Jones, acestea includ entry price, TP și SL.','Semnalele se trimit în timp real, pe Dow Jones Gold și Dow Jones Platinum. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.');
+  await run(`UPDATE settings SET value=? WHERE key='sig_intro' AND value=?`,'Semnale pe Dow Jones Gold și Dow Jones Platinum, la ora 16:00, respectiv 13:10, ora României. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.','Semnalele se trimit în timp real pe indicele american Dow Jones, acestea includ entry price, TP și SL.');
+  await run(`UPDATE settings SET value=? WHERE key='sig_intro' AND value=?`,'Semnale pe Dow Jones Gold și Dow Jones Platinum, la ora 16:00, respectiv 13:10, ora României. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.','Semnalele se trimit în timp real, pe Dow Jones Gold și Dow Jones Platinum. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.');
+  await run(`UPDATE settings SET value=? WHERE key='sig_gold_desc' AND value=?`,'Semnale Dow Jones Gold, de la ora 16:00, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. După activare primești încă un ordin stop, pe care îl plasezi din nou.','Semnale pe Dow Jones Gold: intrare, stop loss și ținte, la fiecare tranzacție.');
+  await run(`UPDATE settings SET value=? WHERE key='sig_platinum_desc' AND value=?`,'Semnale Dow Jones Platinum, de la ora 13:10, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. Ordinul neactivat se plasează din nou, cu un lot de 7 ori mai mare decât lotul ordinului activat.','Semnale pe Dow Jones Platinum: intrare, stop loss și ținte, la fiecare tranzacție.');
 }
 let PR=null;
 const prep=()=>PR||(PR=(async()=>{await db.ensure();await migrate();})().catch(e=>{PR=null;console.error('Migrare:',e);throw e}));
@@ -277,6 +280,17 @@ app.get('/',async(q,r)=>{
   }
   r.send(html);
 });
+const coursePlanKey=c=>{
+  const t=String((c&&((c.slug||'')+' '+(c.title||'')))||'').toLowerCase();
+  if(/platinum/.test(t))return 'platinum';
+  if(/gold/.test(t))return 'gold';
+  return '';
+};
+const STRATEGIES={
+  gold:`<h2>Cum iei intrarea · Dow Jones Gold</h2><p class='mut'>Strategie pe două ordine stop, de la ora 16:00, ora României.</p><ol class='lst'><li><b>Program.</b> Semnalele Dow Jones Gold încep la ora 16:00, ora României.</li><li><b>Două ordine stop.</b> Plasezi un Buy Stop deasupra prețului și un Sell Stop sub preț.</li><li><b>Același lot.</b> Ambele ordine se plasează cu lotul pe care îl folosești la acest instrument.</li><li><b>Un ordin se activează.</b> Imediat ce unul dintre ele se activează, îl ștergi pe celălalt.</li><li><b>Reluare.</b> După activare primești încă un ordin stop, pe care îl plasezi din nou, după aceleași reguli.</li></ol>`,
+  platinum:`<h2>Cum iei intrarea · Dow Jones Platinum</h2><p class='mut'>Strategie pe două ordine stop, de la ora 13:10, ora României, cu reluare de 7 ori lotul după activare.</p><ol class='lst'><li><b>Program.</b> Semnalele Dow Jones Platinum se dau la ora 13:10, ora României.</li><li><b>Două ordine stop.</b> Plasezi un Buy Stop deasupra prețului și un Sell Stop sub preț.</li><li><b>Același lot.</b> Ambele ordine se plasează cu lotul pe care îl folosești la acest instrument.</li><li><b>Un ordin se activează.</b> Imediat ce unul dintre ele se activează, îl ștergi pe celălalt.</li><li><b>Reluare cu 7× lotul.</b> Ștergi ordinul neactivat și îl plasezi din nou, cu un lot de 7 ori mai mare decât lotul ordinului activat.</li></ol>`
+};
+const stratHtml=c=>STRATEGIES[coursePlanKey(c)]||'';
 app.get('/cursuri',async(q,r)=>{const cs=await qa(`SELECT * FROM courses WHERE published=1 ORDER BY sort_order,id`);
   const owns=q.user?new Set((await qa(`SELECT course_id FROM access WHERE user_id=?`,q.user.id)).map(x=>x.course_id)):new Set();
   r.send(page(q,'Cursuri',`<h1>Cursuri</h1><p class='mut'>Alege un curs și cumpără accesul direct de pe card. Ai un cod de reducere? Îl poți introduce pe pagina cursului, înainte de plată.</p><div class='grid'>${cs.map(c=>cardHtml(c,owns.has(c.id))).join('')||`<p>Niciun curs încă.</p>`}</div>`))});
@@ -294,7 +308,7 @@ app.get('/cursuri/:slug',async(q,r)=>{
   }else{
     buy=`<p class='mut'>Cursul va fi disponibil în curând.</p>`;
   }
-  r.send(page(q,c.title,`${c.cover_url?`<img class='cover' src='${esc(c.cover_url)}' alt=''>`:''}<h1>${esc(c.title)}</h1><p class='mut'>${esc(c.subtitle)}</p><div class='txt'>${esc(c.long_description||c.description)}</div><h2>Ce conține</h2><ol class='lst'>${ls.map(l=>`<li>${esc(l.title)}</li>`).join('')}</ol>${buy}`))});
+  r.send(page(q,c.title,`${c.cover_url?`<img class='cover' src='${esc(c.cover_url)}' alt=''>`:''}<h1>${esc(c.title)}</h1><p class='mut'>${esc(c.subtitle)}</p><div class='txt'>${esc(c.long_description||c.description)}</div><h2>Ce conține</h2><ol class='lst'>${ls.map(l=>`<li>${esc(l.title)}</li>`).join('')}</ol>${stratHtml(c)}${buy}`))});
 app.post('/cumpara/:id',need,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
   if(!(c.price>0))return r.redirect(courseUrl(c));
@@ -319,7 +333,7 @@ app.get('/curs/:slug',need,async(q,r)=>{
   const c=await getCourse(q.params.slug);if(!c)return r.sendStatus(404);
   if(!await hasCourse(q.user,c.id))return r.redirect('/cursuri/'+(c.slug||c.id));
   const ls=await qa(`SELECT * FROM lessons WHERE course_id=? ORDER BY position,id`,c.id),l=ls.find(x=>x.id==q.query.l)||ls[0];
-  r.send(page(q,c.title,`<h1>${esc(c.title)}</h1><div class='course'><aside>${ls.map(x=>`<a class='${l&&x.id==l.id?'on':''}' href='/curs/${esc(c.slug||c.id)}?l=${x.id}'>${esc(x.title)}</a>`).join('')}</aside><article>${l?`<h2>${esc(l.title)}</h2>${vids(l.video_url)}<div class='txt'>${esc(l.content)}</div>`:`<p>Fără lecții încă.</p>`}</article></div>`))});
+  r.send(page(q,c.title,`<h1>${esc(c.title)}</h1>${stratHtml(c)}<div class='course'><aside>${ls.map(x=>`<a class='${l&&x.id==l.id?'on':''}' href='/curs/${esc(c.slug||c.id)}?l=${x.id}'>${esc(x.title)}</a>`).join('')}</aside><article>${l?`<h2>${esc(l.title)}</h2>${vids(l.video_url)}<div class='txt'>${esc(l.content)}</div>`:`<p>Fără lecții încă.</p>`}</article></div>`))});
 app.get('/live',need,async(q,r)=>{
   const hasAny=await q1(`SELECT 1 x FROM access WHERE user_id=?`,q.user.id);
   if(!isAdm(q.user)&&!sigOn(q.user)&&!hasAny)return r.redirect('/cursuri');
@@ -344,7 +358,7 @@ app.get('/semnale/:plan',async(q,r)=>{
   const S=await SETS(),u=q.user;
   const act=!!(u&&(isAdm(u)||UPT(u[P.f])>Date.now()));
   const cv=await couponFor(q.query.cupon,'semnal');
-  let b=`<h1>${planName(S,P)}</h1><p class='mut'>${esc(S[P.x]||'')}</p>`;
+  let b=`<h1>${planName(S,P)}</h1><p class='mut'>${esc(S[P.x]||'')}</p><p class='mut'>Aici primești semnalele. Cum iei intrarea, pas cu pas, înveți în <a href='/cursuri'>cursuri</a>.</p>`;
   if(q.query.platit==='1')b+=`<p class='mut'>Mulțumim! Plata a fost înregistrată — abonamentul se activează în câteva secunde.</p>`;
   if(S.sig_enabled!=='1')return r.send(page(q,'Semnale',b+`<p class='mut'>Semnalele sunt oprite momentan.</p>`));
   if(act){
