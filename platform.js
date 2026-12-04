@@ -130,14 +130,7 @@ const cupfields=q=>{
   return [String(b.code||'').trim().toUpperCase().replace(/[^A-Z0-9_-]/g,'').slice(0,40),kind,value,String(b.currency||'EUR').toUpperCase().replace(/[^A-Z]/g,'').slice(0,8)||'EUR',['toate','curs','semnal'].includes(String(b.target))?String(b.target):'toate',Math.max(0,Math.floor(+b.max_uses||0)),String(b.expires_at||'').trim().slice(0,32),b.active?1:0];
 };
 const cupForm=(c,action)=>`<form method=post class='f' style='max-width:760px' action='${action}'><label>Cod cupon<input name='code' value='${esc(c.code||'')}' placeholder='ex: GOLD20' required></label><label>Tip reducere<select name='kind'>${[['procent','Procent (%)'],['fix','Sumă fixă']].map(([k,t])=>`<option value='${k}' ${(c.kind||'procent')===k?'selected':''}>${t}</option>`).join('')}</select></label><label>Valoare<input name='value' type='number' step='0.01' min='0' value='${esc(c.value||0)}' required></label><label>Monedă (pentru sumă fixă)<input name='currency' value='${esc(c.currency||'EUR')}'></label><label>Se aplică la<select name='target'>${[['toate','Toate produsele'],['curs','Doar cursurile'],['semnal','Doar abonamentele la semnale']].map(([k,t])=>`<option value='${k}' ${(c.target||'toate')===k?'selected':''}>${t}</option>`).join('')}</select></label><label>Utilizări maxime (0 = nelimitat)<input name='max_uses' type='number' min='0' value='${esc(c.max_uses||0)}'></label><label>Expiră la (opțional, ex: 2026-12-31 23:59)<input name='expires_at' value='${esc(c.expires_at||'')}'></label><label><input type='checkbox' name='active' ${c.active===undefined||c.active?'checked':''}> Activ</label><button>Salvează cuponul</button></form>`;
-const buyBox=o=>{
-  const cur=esc(o.currency||'EUR'),base=Math.max(0,+o.price||0),fin=couponAmount(base,o.cp),cp=o.cp;
-  const priceHtml=cp&&fin<base?`<p class='pr'><s style='opacity:.5'>${esc(base+' '+cur)}</s> ${esc(fin+' '+cur)} <span class='mut' style='font-size:15px'>cupon ${esc(cp.code)} (${cupTxt(cp)})</span></p>`:`<p class='pr'>${esc(base+' '+cur)}</p>`;
-  const buyTxt=esc(o.label)+' — '+esc(fin+' '+cur);
-  const apply=`<form method=get action='${o.preview}' class='f row' style='gap:8px;margin:0'><input name='cupon' placeholder='Cod cupon de reducere' value='' style='flex:1;min-width:170px'><button class='btn' type='submit'>Aplică cuponul</button></form>`;
-  const buy=o.anon?`<p style='margin:0'><a class='btn' href='/login'>${esc(o.label)}</a></p>`:cp?`<form method=post action='${o.action}'><input type='hidden' name='coupon' value='${esc(cp.code)}'><button class='btn'>${buyTxt}</button></form><p class='mut' style='margin:0'><a href='${o.preview}'>Renunță la cupon</a></p>`:`<form method=post action='${o.action}'><input type='hidden' name='coupon' value=''><button class='btn'>${buyTxt}</button></form>`;
-  return `<div class='card' style='max-width:560px;margin:20px 0'>${priceHtml}${o.note?`<p>${o.note}</p>`:''}${o.err?`<p class='err' style='margin:0'>${esc(o.err)}</p>`:''}${apply}${buy}</div>`;
-};
+const buyBox=o=>ui.buyBox(o);
 const PLANS=[{k:'gold',f:'sig_gold_until',t:'sig_gold_title',p:'sig_gold_price',d:'sig_gold_days',x:'sig_gold_desc'},{k:'platinum',f:'sig_platinum_until',t:'sig_platinum_title',p:'sig_platinum_price',d:'sig_platinum_days',x:'sig_platinum_desc'}];
 const grantAccess=async(uid,cid)=>{
   if(!uid||!cid)return false;
@@ -187,6 +180,7 @@ const verifySess=async(q)=>{
 };
 const embed=u=>{if(!u)return'';const m=String(u).match(/youtube\.com\/watch\?v=([\w-]+)|youtu\.be\/([\w-]+)/);if(m)u='https://www.youtube.com/embed/'+(m[1]||m[2]);if(!/^https?:\/\//.test(u))return'';return /\.(mp4|webm)(\?|$)/.test(u)?`<video controls controlsList='nodownload' src='${esc(u)}'></video>`:`<iframe src='${esc(u)}' allowfullscreen allow='autoplay;fullscreen;picture-in-picture'></iframe>`};
 const vids=u=>String(u||'').split(/\s+/).filter(Boolean).map(x=>`<div class='vid'>${embed(x)}</div>`).join('');
+const ui=require(path.join(ROOT,'lib','ui'));
 const priceTxt=c=>c.price>0?esc(c.price+' '+c.currency):'Preț în curând';
 const stripeKey=()=>String(process.env.STRIPE_SECRET_KEY||'');
 const baseUrl=q=>String(process.env.SITE_URL||(q.protocol+'://'+q.get('host'))).replace(/\/+$/,'');
@@ -220,31 +214,14 @@ const stripePay=async(q,r,o)=>{
   }
   return true;
 };
-const page=(q,t,b)=>`<!doctype html><html lang='ro'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${esc(t)} · The Funded Diaries</title><link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Bebas+Neue&display=swap'><link rel='stylesheet' href='/app.css'><style>
-#tfdglow{position:fixed;inset:0;z-index:1;pointer-events:none;mix-blend-mode:screen;background:radial-gradient(520px circle at var(--mx,50%) var(--my,30%),rgba(255,90,95,.16),transparent 70%)}
-.ft{margin-top:64px;padding:34px 6vw 44px;border-top:1px solid var(--line,#3E1920);color:var(--muted,#D2ABB0);font-size:13px;line-height:1.7;display:flex;flex-direction:column;gap:10px}
-.ft nav{display:flex;gap:20px;flex-wrap:wrap}
-.ft nav a{color:var(--a1,#FF5A5F)}
-.ft .cp{opacity:.65}
-</style></head><body><div id='tfdglow' aria-hidden='true'></div><header class='top'><a class='brand' href='/'>The Funded Diaries</a><nav><a href='/cursuri'>Cursuri</a><a href='/semnale'>Semnale</a>${q.user?`<a href='/cont'>Cont</a><a href='/live'>Live</a><a href='/chat'>Chat</a><a href='/tickete'>Tickete</a>${isAdm(q.user)?`<a href='/admin'>Admin</a>`:''}<a href='/logout'>Ieșire</a>`:`<a href='/login'>Autentificare</a><a href='/register'>Cont nou</a>`}</nav></header><main>${b}</main><footer class='ft'><div>Tranzacționarea Forex și a instrumentelor cu efect de levier implică un risc ridicat de pierdere a capitalului. Conținutul platformei este exclusiv educațional și nu constituie sfat financiar, recomandare de investiții sau garanție de profit.</div><nav><a href='/termeni'>Termeni și condiții</a><a href='/termeni#disclaimer'>Disclaimer de risc</a><a href='/termeni#confidentialitate'>Confidențialitate</a><a href='/termeni#refund'>Rambursare</a><a href='/termeni#contact'>Contact</a></nav><div class='cp'>© ${new Date().getUTCFullYear()} The Funded Diaries. Toate drepturile rezervate.</div></footer><script>(function(){var r=document.documentElement;if(window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches)return;addEventListener('mousemove',function(e){r.style.setProperty('--mx',e.clientX+'px');r.style.setProperty('--my',e.clientY+'px')},{passive:true})})();</script></body></html>`;
+const page=(q,t,b)=>ui.page({user:q.user||null,isAdmin:isAdm(q.user),path:q.path,title:t,body:b});
 const tbl=(h,r)=>`<div class='tw'><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${r.map(x=>`<tr>${x.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')||`<tr><td colspan=${h.length}>Nimic încă</td></tr>`}</tbody></table></div>`;
-const authCss=`<style>
-.authbox{max-width:470px;margin:40px auto 56px;padding:32px 30px;border:1px solid var(--line,#3E1920);border-radius:18px;background:var(--card,#170B0E);box-shadow:0 24px 60px rgba(0,0,0,.35);text-align:center}
-.authbox h1{margin:0 0 8px}
-.authbox .sub{color:var(--muted,#D2ABB0);font-size:15px;margin:0 0 22px}
-.authbox form{display:flex;flex-direction:column;gap:12px;margin:0;text-align:left}
-.authbox form input{width:100%!important;box-sizing:border-box;margin:0!important;text-align:center}
-.authbox form label{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.5;text-align:left}
-.authbox form label input{width:auto!important;min-width:17px;margin:3px 0 0!important}
-.authbox form button{width:100%!important;margin-top:6px}
-.authbox .foot{margin:20px 0 0;font-size:14px;color:var(--muted,#D2ABB0)}
-@media(max-width:560px){.authbox{margin:18px 10px 32px;padding:22px 16px;border-radius:14px}}
-</style>`;
+const authCss='';
 const anav=`<div class='sub'><a href='/admin'>Panou</a><a href='/admin/cursuri'>Cursuri</a><a href='/admin/semnale'>Semnale</a><a href='/admin/cupoane'>Cupoane</a><a href='/admin/clienti'>Clienți</a><a href='/admin/chat'>Chat</a><a href='/admin/tickete'>Tickete</a><a href='/admin/live'>Live</a></div>`;
-const cardHtml=(c,own)=>`<div class='card'>${c.cover_url?`<img class='cover' src='${esc(c.cover_url)}' alt=''>`:''}<h3>${esc(c.title)}</h3><p>${esc(c.subtitle||c.description)}</p><b class='pr'>${priceTxt(c)}</b><a class='btn' href='${courseUrl(c)}' style='text-align:center'>Vezi cursul</a>${own?`<a class='btn' href='/curs/${esc(c.slug||c.id)}' style='text-align:center'>Deschide cursul</a>`:''}${!own&&c.price>0?`<form method=post action='/cumpara/${c.id}'><input type='hidden' name='coupon' value=''><button class='btn'>Cumpără acum</button></form>`:''}</div>`;
+const cardHtml=(c,own)=>ui.courseCard({course:c,own});
 const getCourse=async p=>/^\d+$/.test(String(p))?await q1(`SELECT * FROM courses WHERE id=?`,p):await q1(`SELECT * FROM courses WHERE slug=?`,String(p));
 const att=new Map();
-app.get('/register',async(q,r)=>r.send(page(q,'Cont nou',`${authCss}<div class='authbox'><h1>Cont nou</h1><p class='sub'>Creează-ți contul în câteva secunde.</p>${q.query.e?`<p class='err'>${esc(q.query.e)}</p>`:''}<form method=post class='f'><input name='name' placeholder='Nume' autocomplete='family-name' required><input name='surname' placeholder='Prenume' autocomplete='given-name' required><input name='email' type='email' placeholder='Adresă de email' autocomplete='email' required><input name='street' placeholder='Strada și numărul' autocomplete='street-address' required><input name='city' placeholder='Orașul' autocomplete='address-level2' required><input name='country' placeholder='Țara' autocomplete='country-name' required><input name='pass' type='password' minlength='8' placeholder='Parolă (min. 8)' autocomplete='new-password' required><input name='pass2' type='password' minlength='8' placeholder='Repetă parola' autocomplete='new-password' required><label><input type='checkbox' name='terms' value='1' required><span>Am citit și accept <a href='/termeni' target='_blank' rel='noopener'>Termenii și condițiile</a> platformei.</span></label><button>Creează cont</button></form><p class='foot'>Ai deja cont? <a href='/login'>Autentifică-te</a></p></div>`)));
+app.get('/register',async(q,r)=>r.send(page(q,'Cont nou',ui.registerPage({error:q.query.e?String(q.query.e):''}))));
 app.post('/register',async(q,r)=>{
   const n=String(q.body.name||'').trim().slice(0,40),sn=String(q.body.surname||'').trim().slice(0,40),st=String(q.body.street||'').trim().slice(0,120),cy=String(q.body.city||'').trim().slice(0,60),co=String(q.body.country||'').trim().slice(0,60);
   const miss=[...(!n?['numele']:[]),...(!sn?['prenumele']:[]),...(!st?['strada']:[]),...(!cy?['orașul']:[]),...(!co?['țara']:[])];
@@ -257,7 +234,7 @@ app.post('/register',async(q,r)=>{
   const id=await ins(`INSERT INTO users(email,name,surname,street,city,country,terms_at,pass) VALUES(?,?,?,?,?,?,?,?)`,e,(n+' '+sn).slice(0,80),sn,st,cy,co,ts(),bcrypt.hashSync(p,10));
   q.session.uid=id;r.redirect('/cont');
 });
-app.get('/login',async(q,r)=>r.send(page(q,'Autentificare',`${authCss}<div class='authbox'><h1>Autentificare</h1><p class='sub'>Intră în contul tău The Funded Diaries.</p>${q.query.e?`<p class='err'>Date greșite sau cont blocat</p>`:''}<form method=post class='f'><input name='email' type='email' placeholder='Email' autocomplete='email' required><input name='pass' type='password' placeholder='Parolă' autocomplete='current-password' required><button>Intră</button></form><p class='foot'>Nu ai cont? <a href='/register'>Creează unul</a></p></div>`)));
+app.get('/login',async(q,r)=>r.send(page(q,'Autentificare',ui.loginPage({error:q.query.e?'Date greșite sau cont blocat':''}))));
 app.post('/login',async(q,r)=>{
   const k=q.ip,a=att.get(k)||{n:0,t:Date.now()};if(Date.now()-a.t>9e5){a.n=0;a.t=Date.now()}
   if(a.n>=8)return r.status(429).send('Prea multe încercări. Reîncearcă peste 15 minute.');
@@ -272,16 +249,7 @@ app.get('/logout',async(q,r)=>{q.session=null;r.redirect('/')});
 app.get('/',async(q,r)=>{
   const cs=await qa(`SELECT * FROM courses WHERE published=1 ORDER BY sort_order,id`),S=await SETS();
   const owns=q.user?new Set((await qa(`SELECT course_id FROM access WHERE user_id=?`,q.user.id)).map(x=>x.course_id)):new Set();
-  const h=`<div class='grid' style='width:100%'>${cs.map(c=>cardHtml(c,owns.has(c.id))).join('')}<div class='card' style='border-color:var(--a1)'><h3>${esc(S.sig_platinum_title||'Semnale')}</h3><p>${esc(String(S.sig_intro||'').slice(0,140))}…</p><a class='btn' href='/semnale' style='text-align:center'>Vezi semnalele</a></div></div>`;
-  let html=fs.readFileSync(path.join(ROOT,'views','landing.html'),'utf8').replace('<!--COURSES-->',h);
-  if(q.user){
-    const nav=`<nav>
-<a class="brand" href="/cont">The Funded Diaries</a>
-<div class="links"><a href="/cursuri">Cursuri</a><a href="/live">Live</a><a href="/semnale">Semnale</a><a href="/chat">Chat</a><a href="/tickete">Tickete</a><a href="/cont">Cont</a>${isAdm(q.user)?'<a href="/admin">Admin</a>':''}<a class="ghost" href="/logout">Ieșire</a></div>
-</nav>`;
-    html=html.replace(/<nav>[\s\S]*?<\/nav>/,nav);
-  }
-  r.send(html);
+  r.send(page(q,'Cursuri Dow Jones',ui.home({courses:cs,owns,S})));
 });
 const coursePlanKey=c=>{
   const t=String((c&&((c.slug||'')+' '+(c.title||'')))||'').toLowerCase();
@@ -294,9 +262,11 @@ const STRATEGIES={
   platinum:`<h2>Cum iei intrarea · Dow Jones Platinum</h2><p class='mut'>Strategie pe două ordine stop, de la ora 13:10, ora României, cu reluare de 7 ori lotul după activare.</p><ol class='lst'><li><b>Program.</b> Semnalele Dow Jones Platinum se dau la ora 13:10, ora României.</li><li><b>Două ordine stop.</b> Plasezi un Buy Stop deasupra prețului și un Sell Stop sub preț.</li><li><b>Același lot.</b> Ambele ordine se plasează cu lotul pe care îl folosești la acest instrument.</li><li><b>Un ordin se activează.</b> Imediat ce unul dintre ele se activează, îl ștergi pe celălalt.</li><li><b>Reluare cu 7× lotul.</b> Ștergi ordinul neactivat și îl plasezi din nou, cu un lot de 7 ori mai mare decât lotul ordinului activat.</li></ol>`
 };
 const stratHtml=c=>STRATEGIES[coursePlanKey(c)]||'';
-app.get('/cursuri',async(q,r)=>{const cs=await qa(`SELECT * FROM courses WHERE published=1 ORDER BY sort_order,id`);
+app.get('/cursuri',async(q,r)=>{
+  const cs=await qa(`SELECT * FROM courses WHERE published=1 ORDER BY sort_order,id`);
   const owns=q.user?new Set((await qa(`SELECT course_id FROM access WHERE user_id=?`,q.user.id)).map(x=>x.course_id)):new Set();
-  r.send(page(q,'Cursuri',`<h1>Cursuri</h1><p class='mut'>Alege un curs și cumpără accesul direct de pe card. Ai un cod de reducere? Îl poți introduce pe pagina cursului, înainte de plată.</p><div class='grid'>${cs.map(c=>cardHtml(c,owns.has(c.id))).join('')||`<p>Niciun curs încă.</p>`}</div>`))});
+  r.send(page(q,'Cursuri',ui.coursesPage({courses:cs,owns,user:q.user||null})));
+});
 app.get('/cursuri/:slug',async(q,r)=>{
   const c=await getCourse(q.params.slug);if(!c||(!c.published&&!isAdm(q.user)))return r.sendStatus(404);
   if(q.query.sess&&await verifySess(q))return r.redirect(courseUrl(c));
@@ -304,14 +274,15 @@ app.get('/cursuri/:slug',async(q,r)=>{
   const cv=await couponFor(q.query.cupon,'curs'),admin=isAdm(q.user);
   let buy='';
   if(own){
-    buy=`<p><a class='btn' href='/curs/${esc(c.slug||c.id)}'>Deschide cursul</a></p>`;
-    if(admin&&c.price>0)buy+=`<p class='mut'>Previzualizare admin — așa vede un client pagina de cumpărare:</p>`+buyBox({action:'/cumpara/'+c.id,preview:courseUrl(c),price:c.price,currency:c.currency,cp:cv.cp,err:cv.err,label:'Cumpără cursul'});
+    buy=`<a class='btn primary full' href='/curs/${esc(c.slug||c.id)}'>Deschide cursul</a>`;
+    if(admin&&c.price>0)buy+=`<p class='mut' style='margin-top:16px;font-size:12.5px'>Previzualizare admin — așa vede un client pagina de cumpărare:</p>`+ui.buyBox({action:'/cumpara/'+c.id,preview:courseUrl(c),price:c.price,currency:c.currency,cp:cv.cp,err:cv.err,label2:'Previzualizare',label:'Cumpără cursul'});
   }else if(c.price>0){
-    buy=buyBox({action:'/cumpara/'+c.id,preview:courseUrl(c),price:c.price,currency:c.currency,cp:cv.cp,err:cv.err,label:'Cumpără cursul'});
+    buy=ui.buyBox({action:'/cumpara/'+c.id,preview:courseUrl(c),price:c.price,currency:c.currency,cp:cv.cp,err:cv.err,label:'Cumpără cursul'});
   }else{
-    buy=`<p class='mut'>Cursul va fi disponibil în curând.</p>`;
+    buy=`<div class='card' style='padding:22px'><p class='mut' style='margin:0'>Cursul va fi disponibil în curând.</p></div>`;
   }
-  r.send(page(q,c.title,`${c.cover_url?`<img class='cover' src='${esc(c.cover_url)}' alt=''>`:''}<h1>${esc(c.title)}</h1><p class='mut'>${esc(c.subtitle)}</p><div class='txt'>${esc(c.long_description||c.description)}</div><h2>Ce conține</h2><ol class='lst'>${ls.map(l=>`<li>${esc(l.title)}</li>`).join('')}</ol>${stratHtml(c)}${buy}`))});
+  r.send(page(q,c.title,ui.courseDetail({course:c,lessons:ls,own,buy,strat:stratHtml(c)})));
+});
 app.post('/cumpara/:id',need,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
   if(!(c.price>0))return r.redirect(courseUrl(c));
@@ -329,19 +300,10 @@ app.post('/cumpara/:id',need,async(q,r)=>{
 app.get('/cont',need,async(q,r)=>{
   if(q.query.sess&&await verifySess(q))return r.redirect('/cont?platit=1');
   const cs=await qa(`SELECT c.* FROM courses c JOIN access a ON a.course_id=c.id WHERE a.user_id=? ORDER BY c.sort_order,c.id`,q.user.id);
-  const S=await SETS();
-  const sg=PLANS.map(P=>`<p>${esc(S[P.t]||P.k)}: ${isAdm(q.user)||UPT(q.user[P.f])>Date.now()?'<b style="color:var(--a3)">activ până la '+esc(q.user[P.f])+' UTC</b>':'inactiv'}</p>`).join('');
-  const av=q.user.avatar_url?`<img src='${esc(q.user.avatar_url)}' style='width:72px;height:72px;border-radius:50%;object-fit:cover;border:2px solid var(--line,#3E1920)' alt=''>`:`<div style='width:72px;height:72px;border-radius:50%;background:var(--a1,#FF5A5F);display:grid;place-items:center;color:#fff;font-weight:700;font-size:24px'>${esc(String((q.user.name||q.user.email||'C')[0]||'C').toUpperCase())}</div>`;
-  const prof=`<div style='display:flex;gap:18px;align-items:center;margin:18px 0 24px;flex-wrap:wrap'><div>${av}</div><form method='post' action='/cont/profil' style='flex:1;min-width:260px' class='f'>
-    <label>Nume afișat<input name='name' value='${esc(q.user.name||'')}' maxlength='60' placeholder='Numele tău'></label>
-    <input type='hidden' name='avatar_data' id='avatar_data'>
-    <label>Poză de profil (imagine, max 200KB)<input id='avatar_file' type='file' accept='image/*'></label>
-    <label>Sau link imagine<input name='avatar_url' value='${esc(q.user.avatar_url&&q.user.avatar_url.startsWith('http')?q.user.avatar_url:'')}' placeholder='https://...'></label>
-    <label><input type='checkbox' name='remove_avatar'> Șterge poza de profil</label>
-    <button>Salvează profilul</button>
-  </form></div>
-<script>(function(){var f=document.getElementById('avatar_file'),h=document.getElementById('avatar_data');if(f&&h){f.addEventListener('change',function(){var file=f.files&&f.files[0];if(!file)return;if(file.size>200000){alert('Imaginea este prea mare (max 200KB).');f.value='';return;}var r=new FileReader();r.onload=function(){h.value=r.result};r.readAsDataURL(file)})}})();</script>`;
-  r.send(page(q,'Contul meu',`<h1>Salut, ${esc(q.user.name||q.user.email)}</h1>${q.query.platit==='1'?`<p class='mut'>Mulțumim! Plata a fost înregistrată. Accesul apare în câteva secunde.</p>`:''}${prof}<div class='grid'>${cs.map(c=>`<div class='card'><h3>${esc(c.title)}</h3><a class='btn' href='/curs/${esc(c.slug||c.id)}'>Continuă</a></div>`).join('')||`<p>Nu ai cursuri încă.</p>`}</div><h2>Semnale</h2>${sg}<p><a class='btn' href='/semnale'>Vezi semnalele</a></p><h2>Suport</h2><p><a class='btn' href='/tickete'>Ticketele mele</a> <a class='btn' href='/chat'>Chat clienți</a></p>`))});
+  const S=await SETS(),active={};
+  PLANS.forEach(P=>{if(isAdm(q.user)||UPT(q.user[P.f])>Date.now())active[P.k]=q.user[P.f]});
+  r.send(page(q,'Contul meu',ui.accountPage({user:q.user,courses:cs,S,plans:PLANS,active,paid:q.query.platit==='1'})));
+});
 app.post('/cont/profil',need,express.urlencoded({extended:false}),async(q,r)=>{
   const name=String(q.body.name||'').trim().slice(0,60);
   let avatar=q.user.avatar_url||null;
@@ -360,24 +322,22 @@ app.get('/curs/:slug',need,async(q,r)=>{
   const c=await getCourse(q.params.slug);if(!c)return r.sendStatus(404);
   if(!await hasCourse(q.user,c.id))return r.redirect('/cursuri/'+(c.slug||c.id));
   const ls=await qa(`SELECT * FROM lessons WHERE course_id=? ORDER BY position,id`,c.id),l=ls.find(x=>x.id==q.query.l)||ls[0];
-  r.send(page(q,c.title,`<h1>${esc(c.title)}</h1>${stratHtml(c)}<div class='course'><aside>${ls.map(x=>`<a class='${l&&x.id==l.id?'on':''}' href='/curs/${esc(c.slug||c.id)}?l=${x.id}'>${esc(x.title)}</a>`).join('')}</aside><article>${l?`<h2>${esc(l.title)}</h2>${vids(l.video_url)}<div class='txt'>${esc(l.content)}</div>`:`<p>Fără lecții încă.</p>`}</article></div>`))});
+  r.send(page(q,c.title,ui.coursePlayer({course:c,lessons:ls,lesson:l||null,strat:stratHtml(c),video:l?vids(l.video_url):''})));
+});
 app.get('/live',need,async(q,r)=>{
   const hasAny=await q1(`SELECT 1 x FROM access WHERE user_id=?`,q.user.id);
   if(!isAdm(q.user)&&!sigOn(q.user)&&!hasAny)return r.redirect('/cursuri');
-  const on=await getS('is_live')==='1',e=await getS('live_embed');
-  r.send(page(q,'Live',`<h1>Live zilnic ${on?`<span class='rec'>● LIVE ACUM</span>`:''}</h1><p class='mut'>Program: ${esc(await getS('live_schedule'))}</p><div class='vid'>${on&&e?embed(e):`<div class='off'>Nu suntem live acum. Revino la ora programată.</div>`}</div>`))});
+  const on=await getS('is_live')==='1',e=await getS('live_embed'),sch=await getS('live_schedule');
+  r.send(page(q,'Live',ui.livePage({on,embed:on&&e?embed(e):'',schedule:sch})));
+});
 const badge=s=>s==='activ'?`<b style='color:var(--a3)'>ACTIV</b>`:s==='inchis'?`<b class='mut'>ÎNCHIS</b>`:`<b style='color:var(--a1)'>${esc(String(s||'').toUpperCase())}</b>`;
 const sigRow=s=>[`<b>${esc(s.pair||'-')}</b>`,esc(s.direction||'-'),esc(s.entry||'-'),esc(s.sl||'-'),esc([s.tp1,s.tp2,s.tp3].filter(Boolean).join(' / ')||'-'),badge(s.status),esc(String(s.created_at||'').slice(0,16)),esc([s.result,s.note].filter(Boolean).join(' · '))];
 const planName=(S,P)=>esc(S[P.t]||(P.k==='gold'?'Dow Jones Gold':'Dow Jones Platinum'));
-const planCard=(S,P)=>`<div class='card'><h3>${planName(S,P)}</h3><p class='mut'>${esc(S[P.x]||'')}</p><b class='pr'>${esc(S[P.p]||'0')} ${esc(S.sig_currency||'EUR')} / ${esc(S[P.d]||'30')} zile</b><a class='btn' href='/semnale/${P.k}' style='text-align:center'>Vezi semnalele</a></div>`;
+const planCard=(S,P)=>ui.planCard({S,P});
 app.get('/semnale',async(q,r)=>{
   const S=await SETS();
-  let b=`<h1>Semnale</h1><div class='txt'>${esc(S.sig_intro)}</div>`;
-  if(S.sig_enabled!=='1')return r.send(page(q,'Semnale',b+`<p class='mut'>Semnalele sunt oprite momentan.</p>`));
-  b+=`<div class='grid' style='width:100%'>${PLANS.map(P=>planCard(S,P)).join('')}</div><p class='mut'>Ai deja abonament? Intră în cont și deschide planul tău.</p>`;
-  b+=`<p class='mut'>Chatul de semnale este separat pe fiecare plan: <a href='/semnale/gold'>Semnale Gold</a> · <a href='/semnale/platinum'>Semnale Platinum</a>.</p>`;
-
-  r.send(page(q,'Semnale',b));
+  if(S.sig_enabled!=='1')return r.send(page(q,'Semnale',`<header class="ph center" style="padding:80px 0 20px"><div class="wrap"><span class="eyebrow"><i class="dot"></i>Dow Jones · Gold &amp; Platinum</span><h1>Semnale pe Dow Jones. <span class="serif grad">Execuție, nu promisiuni.</span></h1><p class="lede" style="margin-left:auto;margin-right:auto">Semnalele sunt oprite momentan.</p></div></header>`));
+  r.send(page(q,'Semnale',ui.signalsPage({S,plans:PLANS})));
 });
 app.get('/semnale/:plan',async(q,r)=>{
   const P=PLANS.find(x=>x.k===String(q.params.plan));if(!P)return r.sendStatus(404);
@@ -385,26 +345,11 @@ app.get('/semnale/:plan',async(q,r)=>{
   const S=await SETS(),u=q.user;
   const act=!!(u&&(isAdm(u)||UPT(u[P.f])>Date.now()));
   const cv=await couponFor(q.query.cupon,'semnal');
-  let b=`<h1>${planName(S,P)}</h1><p class='mut'>${esc(S[P.x]||'')}</p><p class='mut'>Aici primești semnalele. Cum iei intrarea, pas cu pas, înveți în <a href='/cursuri'>cursuri</a>.</p>`;
-  if(q.query.platit==='1')b+=`<p class='mut'>Mulțumim! Plata a fost înregistrată — abonamentul se activează în câteva secunde.</p>`;
-  if(S.sig_enabled!=='1')return r.send(page(q,'Semnale',b+`<p class='mut'>Semnalele sunt oprite momentan.</p>`));
-  if(act){
-    b+=`<p class='mut'>Abonament activ până la ${esc(u[P.f])} UTC.</p>`;
-    const ss=await qa(`SELECT * FROM signals WHERE plan=? AND published=1 ORDER BY id DESC LIMIT 100`,P.k);
-    b+=ss.length?tbl(['Pereche','Direcție','Intrare','SL','Ținte','Stare','Publicat','Rezultat'],ss.map(sigRow)):`<p class='mut'>Niciun semnal publicat încă.</p>`;
-  }else{
-    b+=buyBox({action:'/semnale/'+P.k+'/cumpara',preview:'/semnale/'+P.k,price:+S[P.p]||0,currency:S.sig_currency||'EUR',cp:cv.cp,err:cv.err,label:'Abonează-te',anon:!u,note:`${esc(S[P.d]||'30')} zile de acces. Te abonezi ca să vezi semnalele pe ${planName(S,P)} imediat ce apar.`});
-    if(!u)b+=`<p class='mut'><a href='/login'>Intră în cont</a> sau <a href='/register'>creează cont</a> ca să te abonezi.</p>`;
-    b+=`<p class='mut'>Chatul cu semnalele ${esc(S[P.t]||P.k)} se deblochează imediat după abonare.</p>`;
-  }
-  if(act){
-  const ns=await qa(`SELECT * FROM signotes WHERE plan=? ORDER BY id DESC LIMIT 100`,P.k);
-  b+=`<h2>${esc(S[P.t]||P.k)} · chat semnale</h2><p class='mut'>Aici rămân permanent semnalele și mesajele pentru ${planName(S,P)}. Doar adminul le publică sau le editează.</p>`;
-  if(isAdm(q.user))b+=`<form method=post action='/admin/signotes/${P.k}/adauga' class='f'><textarea name='body' maxlength='4000' placeholder='Scrie un semnal pentru ${planName(S,P)}…' required></textarea><button>Publică semnalul</button></form>`;
-  b+=`<div class='grid' style='grid-template-columns:1fr;gap:12px'>${ns.map(n=>`<article class='card'><div class='txt' style='white-space:pre-wrap'>${esc(n.body)}</div><div class='mut' style='margin-top:8px'>${esc(String(n.created_at||'').slice(0,16))}${isAdm(q.user)?` · <a href='/admin/signotes/${n.id}'>editează</a>`:''}</div>${isAdm(q.user)?`<form method=post action='/admin/signotes/${n.id}/sterge' onsubmit='return confirm("Ștergi semnalul?")'><button class='btn'>Șterge</button></form>`:''}</article>`).join('')||`<p class='mut'>Niciun semnal publicat încă.</p>`}</div>`;
-  }
-  b+=`<p><a class='btn' href='/semnale'>Vezi toate planurile</a></p>`;
-  r.send(page(q,'Semnale - '+(S[P.t]||P.k),b));
+  const off=S.sig_enabled!=='1';
+  const ss=act?await qa(`SELECT * FROM signals WHERE plan=? AND published=1 ORDER BY id DESC LIMIT 100`,P.k):[];
+  const ns=act?await qa(`SELECT * FROM signotes WHERE plan=? ORDER BY id DESC LIMIT 100`,P.k):[];
+  const buy=(act||off)?'':ui.buyBox({action:'/semnale/'+P.k+'/cumpara',preview:'/semnale/'+P.k,price:+S[P.p]||0,currency:S.sig_currency||'EUR',cp:cv.cp,err:cv.err,label2:'Abonament semnale',label:'Abonează-te',anon:!u,note:((+S[P.d]||30)+' zile de acces. Te abonezi ca să vezi semnalele pe '+(S[P.t]||'Dow Jones Platinum')+' imediat ce apar.')});
+  r.send(page(q,'Semnale - '+(S[P.t]||P.k),ui.planDetail({S,P,user:u||null,isAdmin:isAdm(u),active:act,until:u&&u[P.f]?String(u[P.f]):'',signals:ss,notes:ns,buy,disabled:off,paid:q.query.platit==='1'})));
 });
 app.post('/semnale/:plan/cumpara',need,async(q,r)=>{
   const P=PLANS.find(x=>x.k===q.params.plan);if(!P)return r.sendStatus(404);
@@ -505,75 +450,7 @@ app.get('/chat',need,async(q,r)=>{
     </div>`;
   }).join('');
   const list=bubbles||`<div class="dc-empty">Niciun mesaj încă. Scrie primul!</div>`;
-  const css=`<style>
-.dc-wrap{display:grid;grid-template-columns:1fr 240px;max-width:1180px;margin:12px auto;border-radius:8px;overflow:hidden;background:#313338;box-shadow:0 8px 30px rgba(0,0,0,.35);height:calc(100vh - 170px);min-height:520px}
-.dc-main{display:flex;flex-direction:column;min-width:0;background:#313338}
-.dc-head{height:48px;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid #1e1f22;background:#313338;flex:0 0 auto}
-.dc-head .hash{color:#80848e;font-size:20px;font-weight:500}
-.dc-head .title{color:#f2f3f5;font-size:16px;font-weight:600}
-.dc-head .count{margin-left:auto;color:#b5bac1;font-size:13px}
-.dc-body{flex:1;overflow-y:auto;padding:8px 0 8px 0;background:#313338;scroll-behavior:smooth}
-.dc-body::-webkit-scrollbar{width:8px}
-.dc-body::-webkit-scrollbar-thumb{background:#1a1b1e;border-radius:4px}
-.msg{display:grid;grid-template-columns:40px 1fr;gap:16px;padding:2px 16px 2px 16px;position:relative}
-.msg:hover{background:rgba(4,4,5,0.07)}
-.msg.compact{grid-template-columns:40px 1fr;padding:0 16px 0 16px}
-.msg-av{width:40px;height:40px;border-radius:50%;overflow:hidden;display:grid;place-items:center;color:#fff;font-weight:500;font-size:14px;flex:0 0 auto;margin-top:2px}
-.dc-av{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:500;font-size:14px}
-.dc-av-img{width:40px;height:40px;border-radius:50%;object-fit:cover}
-.msg-av img{width:40px;height:40px;border-radius:50%;object-fit:cover}
-.msg-content{min-width:0}
-.msg-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:2px}
-.msg-name{font-size:16px;font-weight:500;cursor:default}
-.msg-rank{font-size:10px}
-.msg-time{color:#949ba4;font-size:12px;font-weight:400}
-.msg-body{color:#dbdee1;font-size:16px;line-height:1.375;white-space:pre-wrap;word-break:break-word}
-.msg-reply{display:flex;align-items:center;gap:6px;margin:2px 0 4px;padding-left:2px;font-size:13px;color:#b5bac1}
-.msg-reply .reply-icon{color:#b5bac1}
-.msg-reply .reply-name{color:#00a8fc;font-weight:500;margin-right:4px}
-.msg-reply .reply-body{color:#949ba4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px}
-.msg-time-hover{position:absolute;left:16px;top:2px;color:#949ba4;font-size:10px;opacity:0;width:40px;text-align:center}
-.msg.compact:hover .msg-time-hover{opacity:1}
-.rx-row{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
-.rx-pill{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 6px;border-radius:8px;background:#2b2d31;border:1px solid #1e1f22;color:#dbdee1;font-size:14px;cursor:pointer;transition:background .1s,border-color .1s}
-.rx-pill:hover{background:#35373c;border-color:#4e5058}
-.rx-pill.mine{background:rgba(88,101,242,.15);border-color:#5865f2}
-.rx-pill span{font-size:12px;color:#b5bac1}
-.msg-actions{position:absolute;right:16px;top:-14px;display:none;gap:2px;background:#2b2d31;border:1px solid #1e1f22;border-radius:4px;padding:2px;box-shadow:0 4px 8px rgba(0,0,0,.3)}
-.msg:hover .msg-actions{display:flex}
-.msg-act{background:transparent;border:none;color:#b5bac1;cursor:pointer;padding:4px 6px;border-radius:3px;font-size:14px;line-height:1}
-.msg-act:hover{background:#383a40;color:#dbdee1}
-.dc-empty{color:#949ba4;padding:40px 16px;text-align:center}
-.dc-side{background:#2b2d31;border-left:1px solid #1e1f22;display:flex;flex-direction:column;min-width:0}
-.dc-side h4{margin:0;padding:12px 16px;font-size:12px;font-weight:700;color:#949ba4;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid #1e1f22;display:flex}
-.dc-side h4 span{margin-left:auto;color:#949ba4;font-weight:400}
-.dc-users{overflow-y:auto;padding:8px 8px;flex:1}
-.dc-usr{display:flex;gap:10px;align-items:center;padding:6px 8px;border-radius:4px}
-.dc-usr:hover{background:#35373c}
-.dc-side-av{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:500;font-size:12px;flex:0 0 auto;overflow:hidden}
-.dc-side-av img{width:32px;height:32px;border-radius:50%;object-fit:cover}
-.dc-un{min-width:0;flex:1}
-.dc-un b{font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dc-ub{display:flex;gap:4px;flex-wrap:wrap;margin-top:2px}
-.bd{font-size:10px;letter-spacing:.4px;text-transform:uppercase;border:1px solid;border-radius:999px;padding:1px 7px;line-height:1.5;white-space:nowrap}
-.dc-composer-wrap{padding:0 16px 16px 16px;background:#313338;flex:0 0 auto}
-.dc-reply-bar{display:none;align-items:center;gap:8px;padding:8px 12px;margin-bottom:8px;background:#2b2d31;border-radius:8px;font-size:13px;color:#b5bac1}
-.dc-reply-bar.on{display:flex}
-.dc-reply-bar b{color:#dbdee1}
-.dc-reply-bar .cancel{margin-left:auto;background:transparent;border:none;color:#b5bac1;cursor:pointer;font-size:16px}
-.dc-composer{display:flex;align-items:flex-end;gap:8px;background:#383a40;border-radius:8px;padding:0 8px 0 4px;min-height:44px}
-.dc-composer textarea{flex:1;background:transparent;border:none;outline:none;color:#dbdee1;font-size:16px;line-height:1.375;padding:11px 8px;resize:none;max-height:180px;font-family:inherit}
-.dc-composer textarea::placeholder{color:#6d6f78}
-.dc-emoji-btn{width:36px;height:36px;background:transparent;border:none;color:#b5bac1;cursor:pointer;font-size:20px;border-radius:4px;flex:0 0 auto}
-.dc-emoji-btn:hover{color:#dbdee1;background:#313338}
-.dc-send{height:36px;padding:0 12px;margin:4px 0;background:#5865f2;border:none;border-radius:4px;color:#fff;font-weight:500;cursor:pointer;font-size:14px;flex:0 0 auto}
-.dc-send:hover{background:#4752c4}
-.dc-pop{display:none;position:fixed;background:#2b2d31;border:1px solid #1e1f22;border-radius:8px;padding:8px;width:300px;flex-wrap:wrap;gap:2px;z-index:50;box-shadow:0 8px 24px rgba(0,0,0,.4)}
-.dc-pop.on{display:flex}
-.dc-pop button{background:transparent;border:none;font-size:20px;line-height:1;cursor:pointer;width:36px;height:36px;border-radius:4px;padding:0}
-.dc-pop button:hover{background:#35373c}
-@media(max-width:820px){.dc-wrap{grid-template-columns:1fr;height:calc(100vh - 160px)}.dc-side{display:none}}
-</style>`;
+  const css=ui.chatCss();
   const body=`
 ${css}
 <div class="dc-wrap">
@@ -700,7 +577,8 @@ app.post('/chat/:id/sterge',need,adm,async(q,r)=>{
 app.post('/admin/chat/:id/sterge',adm,async(q,r)=>{await run(`UPDATE messages SET deleted=1,deleted_by=? WHERE id=?`,q.user.id,q.params.id);r.redirect('/admin/chat')});
 app.get('/tickete',need,async(q,r)=>{
   const ts1=await qa(`SELECT * FROM tickets WHERE user_id=? ORDER BY id DESC`,q.user.id);
-  r.send(page(q,'Tickete',`<h1>Tickete</h1><p class='mut'>Ai o întrebare despre cursuri sau semnale? Scrie-ne aici și îți răspundem în platformă.</p><form method=post action='/tickete' class='f'><input name='subject' maxlength='120' placeholder='Subiect' required><textarea name='body' placeholder='Scrie întrebarea ta…' required></textarea><button>Trimite ticketul</button></form><h2>Ticketele mele</h2>${tbl(['Subiect','Stare','Deschis','Actualizat',''],ts1.map(t=>[`<a href='/tickete/${t.id}'>${esc(t.subject)}</a>`,esc(t.status),esc(String(t.created_at||'').slice(0,16)),esc(String(t.updated_at||'').slice(0,16)),`<a class='btn' href='/tickete/${t.id}'>Deschide</a>`]))}`))});
+  r.send(page(q,'Tickete',ui.ticketsPage({tickets:ts1})));
+});
 app.post('/tickete',need,async(q,r)=>{
   const s=String(q.body.subject||'').trim().slice(0,120),b=String(q.body.body||'').trim().slice(0,4000);
   if(!s||!b)return r.redirect('/tickete');
@@ -712,7 +590,7 @@ app.get('/tickete/:id',need,async(q,r)=>{
   const t=await q1(`SELECT * FROM tickets WHERE id=?`,q.params.id);if(!t)return r.sendStatus(404);
   if(t.user_id!==q.user.id&&!isAdm(q.user))return r.sendStatus(403);
   const ms=await qa(`SELECT m.*,u.name,u.email FROM ticket_msgs m LEFT JOIN users u ON u.id=m.user_id WHERE m.ticket_id=? ORDER BY m.id`,t.id);
-  r.send(page(q,t.subject,`<h1>${esc(t.subject)}</h1><p class='mut'>Stare: ${esc(t.status)} · deschis ${esc(t.created_at)} UTC</p><div class='grid' style='grid-template-columns:1fr;gap:12px'>${ms.map(m=>`<div class='card' style='padding:16px;${m.is_admin?'border-color:var(--a3)':''}'><p class='mut' style='font-size:14px'>${m.is_admin?'Echipa The Funded Diaries':esc(m.name||m.email||'Client')} · ${esc(String(m.created_at||'').slice(0,16))} UTC</p><div style='white-space:pre-wrap'>${esc(m.body)}</div></div>`).join('')}</div>${t.status==='inchis'?`<p class='mut'>Ticketul este închis și nu se mai poate scrie în el.${isAdm(q.user)?' Redeschide-l din meniul de stare de mai jos.':' Deschide un ticket nou dacă mai ai nevoie.'}</p><p><a class='btn' href='/tickete'>Ticketele mele</a></p>`:`<form method=post action='/tickete/${t.id}' class='f'><textarea name='body' maxlength='4000' placeholder='Scrie un răspuns…' required></textarea><button>Trimite</button></form><form method=post action='/tickete/${t.id}/inchide' onsubmit='return confirm("Închizi ticketul? După închidere nu mai poți scrie în el.")'><button class='btn'>Închide ticketul</button></form>`}${isAdm(q.user)?`<form method=post action='/admin/tickete/${t.id}/stare' class='f row'><select name='status'>${['deschis','in lucru','inchis'].map(s=>`<option ${s===t.status?'selected':''}>${s}</option>`).join('')}</select><button>Schimbă starea</button></form><p><a class='btn' href='/admin/tickete'>Toate ticketele</a></p>`:''}<p><a class='btn' href='${isAdm(q.user)?'/admin/tickete':'/tickete'}'>Înapoi</a></p>`));
+  r.send(page(q,t.subject,ui.ticketPage({ticket:t,msgs:ms,isAdmin:isAdm(q.user)})));
 });
 app.post('/tickete/:id',need,async(q,r)=>{
   const t=await q1(`SELECT * FROM tickets WHERE id=?`,q.params.id);if(!t)return r.sendStatus(404);
@@ -827,42 +705,7 @@ app.post('/admin/live',need,adm,async(q,r)=>{await setS('is_live',q.body.is_live
 const mask=s=>String(s||'').replace(/:\/\/([^:\/]+):([^@\/]+)@/,'://$1:***@');
 const hint=(m,c)=>{const g=cfg(),a=[];if(g.placeholder)a.push('Șterge parantezele pătrate [ ] din jurul parolei.');if(g.atCount>1)a.push('Parola conține @ — în șir scrie %40 în locul lui.');m=String(m||'')+' '+String(c||'');if(/password authentication failed/i.test(m))a.push('Parola din șir nu e corectă pentru user-ul '+g.user+'.');else if(/tenant\/user.*not found|Tenant or user not found/i.test(m))a.push('Ref-ul sau regiunea din șir nu corespunde proiectului. Ia șirul din Supabase → Connect → Transaction pooler.');else if(/ENOTFOUND|EAI_AGAIN/i.test(m))a.push('Host-ul din șir nu există — verifică regiunea și ref-ul.');else if(/ECONNREFUSED|ETIMEDOUT|timeout/i.test(m))a.push('Folosește pooler-ul (port 6543), nu conexiunea directă (5432).');else if(/certificate|self.signed/i.test(m))a.push('Problemă de certificat SSL.');return a.join(' ')};
 const cfg=()=>{const u=process.env.DATABASE_URL||'',o={set:!!u};if(!u)return o;try{const h=u.replace(/^postgres(ql)?:\/\//,''),at=h.lastIndexOf('@'),cred=at>0?h.slice(0,at):'',rest=at>0?h.slice(at+1):h;o.user=(cred.split(':')[0]||'').replace(/[?#].*$/,'');o.host=(rest.split('/')[0]||'');o.placeholder=/\[|\]|YOUR-DATABASE-PASSWORD/i.test(u);o.direct=/^db\.[a-z0-9]+\.supabase\.co/i.test(o.host||'');o.pooler=/pooler\.supabase\.com/i.test(o.host||'');o.atCount=(u.match(/@/g)||[]).length}catch(e){}return o};
-app.get('/termeni',(q,r)=>r.send(page(q,'Termeni și condiții',`<h1>Termeni și condiții</h1>
-<p class='mut'>Ultima actualizare: ${new Date().getUTCFullYear()}. Prin crearea unui cont și utilizarea platformei The Funded Diaries accepți termenii de mai jos.</p>
-
-<h2>1. Cine suntem</h2>
-<p>The Funded Diaries administrează această platformă de educație pentru trading. Ne poți contacta oricând la <a href='mailto:contact@thefundeddiaries.com'>contact@thefundeddiaries.com</a>.</p>
-
-<h2>2. Cont și acces</h2>
-<p>Accesul la cursuri, semnale, chat și sesiunile live se face pe baza contului personal. Datele de autentificare sunt confidențiale și nu pot fi transmise altor persoane. Ne rezervăm dreptul de a suspenda conturile care împart accesul, care încalcă regulile comunității sau care încearcă să copieze și să redistribuie materialele.</p>
-
-<h2>3. Cursuri și conținut</h2>
-<p>Cursurile (video și text), materialele auxiliare și sesiunile live sunt destinate exclusiv uzului personal al cumpărătorului. Copierea, înregistrarea, redistribuirea sau revânzarea conținutului, integral sau parțial, este interzisă. Accesul la un curs se acordă pe durată nedeterminată, atât timp cât platforma funcționează și contul este activ.</p>
-
-<h2>4. Semnale</h2>
-<p>Abonamentele la semnale (Gold și Platinum) oferă acces la ideile de tranzacționare publicate de echipă pe durata abonamentului. Semnalele sunt opinii educaționale, publicate în timp real, și nu reprezintă o recomandare personalizată de investiții. Fiecare utilizator decide singur dacă și cum execută o tranzacție și își asumă integral rezultatul.</p>
-<p>Abonamentul se activează după confirmarea plății și expiră la data afișată în cont. Nu se fac restituiri pentru perioadele neutilizate.</p>
-
-<h2 id='refund'>5. Plăți și rambursare</h2>
-<p>Prețurile afișate sunt în moneda indicată la fiecare produs și pot fi modificate pentru achizițiile viitoare. Odată ce accesul la un curs digital a fost acordat, produsul este considerat livrat, iar rambursarea nu mai este posibilă, conform legislației privind conținutul digital livrat imediat. Pentru abonamentele la semnale, poți anula reînnoirea oricând, scriind la adresa de contact.</p>
-
-<h2 id='disclaimer'>6. Disclaimer de risc</h2>
-<p><b>Tranzacționarea pe piața valutară (Forex), pe indici, criptomonede sau alte instrumente cu efect de levier implică un risc ridicat de pierdere rapidă a capitalului.</b> O parte semnificativă a conturilor retail pierde bani. Conținutul acestei platforme — cursuri, materiale, semnale, sesiuni live, discuții în chat — are caracter strict educațional și informativ.</p>
-<p>Nu oferim sfaturi de investiții personalizate, nu gestionăm fonduri și nu garantăm niciun rezultat, profit sau randament. Rezultatele din trecut nu indică rezultate viitoare. Nu tranzacționa cu bani pe care nu îți permiți să îi pierzi și consultă un specialist autorizat înainte de a lua decizii financiare.</p>
-<p>The Funded Diaries nu răspunde pentru pierderile rezultate din aplicarea informațiilor prezentate pe platformă.</p>
-
-<h2 id='confidentialitate'>7. Confidențialitate și date personale</h2>
-<p>Colectăm datele necesare funcționării contului: nume, adresă de email, parolă criptată, istoricul achizițiilor, mesajele din chat și tickete. Folosim aceste date pentru a-ți oferi accesul la produse, pentru a emite documentele de plată și pentru a te contacta legat de cont.</p>
-<p>Nu vindem și nu închiriem datele tale către terți. Datele de plată sunt procesate de procesatorul de plăți și nu sunt stocate pe serverele noastre. Poți solicita ștergerea contului și a datelor asociate scriind la adresa de contact; vom păstra doar informațiile pe care legea ne obligă să le arhivăm.</p>
-
-<h2>8. Reguli de conduită</h2>
-<p>Chat-ul și ticketele sunt spații pentru discuții civilizate. Sunt interzise limbajul abuziv, amenințările, spam-ul, reclama la servicii terțe, distribuirea de materiale protejate prin drepturi de autor și tentativele de fraudă. Încălcarea regulilor poate duce la mutarea sau blocarea contului, fără rambursare.</p>
-
-<h2>9. Modificări</h2>
-<p>Putem actualiza acești termeni pentru a reflecta schimbări legislative sau de produs. Versiunea valabilă este cea publicată pe această pagină. Continuarea utilizării platformei după o actualizare înseamnă acceptarea noilor termeni.</p>
-
-<h2 id='contact'>10. Contact</h2>
-<p>Pentru orice întrebare legată de termeni, facturare, acces sau date personale: <a href='mailto:contact@thefundeddiaries.com'>contact@thefundeddiaries.com</a>. Răspundem în maximum 48 de ore lucrătoare.</p>`)));
+app.get('/termeni',(q,r)=>r.send(page(q,'Termeni și condiții',ui.legalPage())));
 app.post('/admin/signotes/:plan/adauga',adm,async(q,r)=>{
   const P=PLANS.find(x=>x.k===String(q.params.plan));if(!P)return r.sendStatus(404);
   const b=String(q.body.body||'').trim().slice(0,4000);

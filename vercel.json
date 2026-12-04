@@ -1,1 +1,1 @@
-{"version":2,"functions":{"api/index.js":{"includeFiles":"{views/**,public/**,database/**}","maxDuration":30}},"rewrites":[{"source":"/(.*)","destination":"/api"}]}
+{"version":2,"functions":{"api/index.js":{"includeFiles":"{views/**,public/**,database/**,lib/**}","maxDuration":30}},"rewrites":[{"source":"/(.*)","destination":"/api"}]}
