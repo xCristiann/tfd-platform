@@ -221,8 +221,12 @@ const anav=`<div class='sub'><a href='/admin'>Panou</a><a href='/admin/cursuri'>
 const cardHtml=(c,own)=>ui.courseCard({course:c,own});
 const getCourse=async p=>/^\d+$/.test(String(p))?await q1(`SELECT * FROM courses WHERE id=?`,p):await q1(`SELECT * FROM courses WHERE slug=?`,String(p));
 const att=new Map();
-app.get('/register',async(q,r)=>r.send(page(q,'Cont nou',ui.registerPage({error:q.query.e?String(q.query.e):''}))));
+app.get('/register',async(q,r)=>{
+  if(q.user)return r.redirect('/cont');
+  r.send(page(q,'Cont nou',ui.registerPage({error:q.query.e?String(q.query.e):''})));
+});
 app.post('/register',async(q,r)=>{
+  if(q.user)return r.redirect('/cont');
   const n=String(q.body.name||'').trim().slice(0,40),sn=String(q.body.surname||'').trim().slice(0,40),st=String(q.body.street||'').trim().slice(0,120),cy=String(q.body.city||'').trim().slice(0,60),co=String(q.body.country||'').trim().slice(0,60);
   const miss=[...(!n?['numele']:[]),...(!sn?['prenumele']:[]),...(!st?['strada']:[]),...(!cy?['orașul']:[]),...(!co?['țara']:[])];
   if(miss.length)return r.redirect('/register?e='+encodeURIComponent('Completează '+miss.join(', ')+'.'));
@@ -337,7 +341,7 @@ const planCard=(S,P)=>ui.planCard({S,P});
 app.get('/semnale',async(q,r)=>{
   const S=await SETS();
   if(S.sig_enabled!=='1')return r.send(page(q,'Semnale',`<header class="ph center" style="padding:80px 0 20px"><div class="wrap"><span class="eyebrow"><i class="dot"></i>Dow Jones · Gold &amp; Platinum</span><h1>Semnale pe Dow Jones. <span class="serif grad">Execuție, nu promisiuni.</span></h1><p class="lede" style="margin-left:auto;margin-right:auto">Semnalele sunt oprite momentan.</p></div></header>`));
-  r.send(page(q,'Semnale',ui.signalsPage({S,plans:PLANS})));
+  r.send(page(q,'Semnale',ui.signalsPage({S,plans:PLANS,user:q.user||null})));
 });
 app.get('/semnale/:plan',async(q,r)=>{
   const P=PLANS.find(x=>x.k===String(q.params.plan));if(!P)return r.sendStatus(404);
@@ -450,108 +454,7 @@ app.get('/chat',need,async(q,r)=>{
     </div>`;
   }).join('');
   const list=bubbles||`<div class="dc-empty">Niciun mesaj încă. Scrie primul!</div>`;
-  const css=ui.chatCss();
-  const body=`
-${css}
-<div class="dc-wrap">
-  <div class="dc-main">
-    <div class="dc-head"><span class="hash">#</span><span class="title">chat-general</span><span class="count">${rows.length} mesaje</span></div>
-    <div class="dc-body" id="dcbody">${list}</div>
-    ${muted(q.user)?`<p class='err' style='margin:8px 16px'>Ai chat-ul oprit temporar de admin. Poți citi, dar nu scrie.</p>`:`
-    <div class="dc-composer-wrap">
-      <div class="dc-reply-bar" id="replyBar"><span>↩ Răspunde la <b id="replyName"></b>: <span id="replyText"></span></span><button class="cancel" type="button" id="cancelReply">✕</button></div>
-      <form id="dcform" method="post" action="/chat" class="dc-composer">
-        <input type="hidden" name="reply_to" id="reply_to">
-        <button type="button" class="dc-emoji-btn" id="dcemojibtn" title="Emoji">😊</button>
-        <textarea name="body" id="dcin" maxlength="1000" placeholder="Scrie un mesaj în #chat-general" required rows="1"></textarea>
-        <button type="submit" class="dc-send">Trimite</button>
-      </form>
-    </div>`}
-  </div>
-  <aside class="dc-side">
-    <h4>Membri <span>${us.length}</span></h4>
-    <div class="dc-users">${side}</div>
-  </aside>
-</div>
-<div class="dc-pop" id="dcpop">${emo}</div>
-<div class="dc-pop" id="rxpop">${emo}</div>
-<script>
-(function(){
-  var b=document.getElementById('dcbody');if(!b)return;
-  b.scrollTop=b.scrollHeight;
-  var t=document.getElementById('dcin'),f=document.getElementById('dcform');
-  var pop=document.getElementById('dcpop'),rxpop=document.getElementById('rxpop');
-  var emojibtn=document.getElementById('dcemojibtn');
-  if(emojibtn&&pop){emojibtn.addEventListener('click',function(ev){ev.preventDefault();var r=emojibtn.getBoundingClientRect();pop.style.left=(r.left)+'px';pop.style.top=(r.top-300)+'px';pop.classList.toggle('on');rxpop.classList.remove('on')});}
-  function insertEmoji(e){if(t){t.value+=e;t.focus();autoSize();}pop.classList.remove('on');}
-  Array.prototype.forEach.call(pop.querySelectorAll('button'),function(x){x.addEventListener('click',function(ev){ev.preventDefault();insertEmoji(x.textContent)})});
-  if(t&&f){
-    t.addEventListener('keydown',function(ev){if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();if(t.value.trim())f.submit()}});
-    t.addEventListener('input',autoSize);
-  }
-  function autoSize(){if(!t)return;t.style.height='auto';t.style.height=Math.min(t.scrollHeight,180)+'px';}
-  // reply handling
-  var replyTo=document.getElementById('reply_to');
-  var replyBar=document.getElementById('replyBar');
-  function setReply(id){
-    if(!replyTo||!replyBar)return;
-    replyTo.value=id;
-    var msg=document.querySelector('.msg[data-id="'+id+'"]');
-    var name=msg? (msg.querySelector('.msg-name')||{}).textContent : '';
-    var body=msg? (msg.querySelector('.msg-body')||{}).textContent : '';
-    var rn=document.getElementById('replyName'),rt=document.getElementById('replyText');
-    if(rn)rn.textContent=name||'';
-    if(rt)rt.textContent=(body||'').slice(0,80);
-    replyBar.classList.add('on');
-  }
-  function clearReply(){if(replyTo)replyTo.value='';if(replyBar)replyBar.classList.remove('on');}
-  var cancelBtn=document.getElementById('cancelReply');if(cancelBtn)cancelBtn.addEventListener('click',clearReply);
-  // react handling
-  var reactTarget=null;
-  function openReact(msgId,btn){
-    reactTarget=msgId;
-    var r=btn.getBoundingClientRect();
-    rxpop.style.left=r.left+'px';
-    rxpop.style.top=(r.top-300)+'px';
-    rxpop.classList.add('on');
-    pop.classList.remove('on');
-  }
-  Array.prototype.forEach.call(rxpop.querySelectorAll('button'),function(x){
-    x.addEventListener('click',function(ev){
-      ev.preventDefault();
-      if(reactTarget){
-        var fd=new URLSearchParams();fd.append('emoji',x.textContent);
-        fetch('/chat/'+reactTarget+'/react',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:fd.toString()}).then(function(){location.reload()});
-        reactTarget=null;rxpop.classList.remove('on');
-      } else {
-        insertEmoji(x.textContent);
-      }
-    });
-  });
-  // delegated clicks
-  document.addEventListener('click',function(ev){
-    var rb=ev.target.closest('[data-act="reply"]');
-    if(rb){ev.preventDefault();setReply(rb.getAttribute('data-id'));return;}
-    var rc=ev.target.closest('[data-act="react"]');
-    if(rc){ev.preventDefault();openReact(rc.getAttribute('data-id'),rc);return;}
-    var rd=ev.target.closest('[data-act="del"]');
-    if(rd){ev.preventDefault();if(confirm('Ștergi mesajul?')){fetch('/chat/'+rd.getAttribute('data-id')+'/sterge',{method:'POST'}).then(function(){location.reload()})}return;}
-    var rp=ev.target.closest('.rx-pill');
-    if(rp){ev.preventDefault();var fd=new URLSearchParams();fd.append('emoji',rp.getAttribute('data-emoji'));fetch('/chat/'+rp.getAttribute('data-msg')+'/react',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:fd.toString()}).then(function(){location.reload()});return;}
-    // close popovers when clicking outside
-    if(!ev.target.closest('#dcpop')&&!ev.target.closest('#rxpop')&&!ev.target.closest('.dc-emoji-btn')&&!ev.target.closest('[data-act="react"]')){
-      pop.classList.remove('on');rxpop.classList.remove('on');
-    }
-  });
-  // auto reload
-  setInterval(function(){
-    if(t&&document.activeElement===t&&t.value)return;
-    var near=b.scrollHeight-b.scrollTop-b.clientHeight<120;
-    if(near)location.reload();
-  },20000);
-})();
-</script>`;
-  r.send(page(q,'Chat',body));
+  r.send(page(q,'Chat',ui.chatPage({list,side,members:us.length,messages:rows.length,canWrite:!muted(q.user),emo})));
 });
 app.post('/chat',need,async(q,r)=>{
   if(muted(q.user))return r.redirect('/chat');
@@ -614,18 +517,48 @@ const courseForm=(c,action)=>`<form method=post class='f' style='max-width:760px
 const sfields=q=>[String(q.body.plan||'gold'),String(q.body.pair||''),String(q.body.direction||''),String(q.body.entry||''),String(q.body.sl||''),String(q.body.tp1||''),String(q.body.tp2||''),String(q.body.tp3||''),String(q.body.status||'activ'),String(q.body.result||''),String(q.body.note||''),q.body.published?1:0];
 const signalForm=(s,action)=>`<form method=post class='f' style='max-width:760px' action='${action}'><label>Plan<select name='plan'><option value='gold' ${s.plan==='gold'?'selected':''}>Dow Jones Gold</option><option value='platinum' ${s.plan==='platinum'?'selected':''}>Dow Jones Platinum</option></select></label><label>Pereche<input name='pair' value='${esc(s.pair||'')}' placeholder='ex: US30'></label><label>Direcție<select name='direction'>${['BUY','SELL'].map(x=>`<option ${x===s.direction?'selected':''}>${x}</option>`).join('')}</select></label><label>Intrare<input name='entry' value='${esc(s.entry||'')}'></label><label>Stop loss<input name='sl' value='${esc(s.sl||'')}'></label><label>Ținta 1<input name='tp1' value='${esc(s.tp1||'')}'></label><label>Ținta 2<input name='tp2' value='${esc(s.tp2||'')}'></label><label>Ținta 3<input name='tp3' value='${esc(s.tp3||'')}'></label><label>Stare<select name='status'>${['activ','inchis','anulat'].map(x=>`<option ${x===s.status?'selected':''}>${x}</option>`).join('')}</select></label><label>Rezultat (ex: +120 pct)<input name='result' value='${esc(s.result||'')}'></label><label>Notă<input name='note' value='${esc(s.note||'')}'></label><label><input type='checkbox' name='published' ${s.published?'checked':''}> Publicat</label><button>Salvează</button></form>`;
 app.get('/admin',need,adm,async(q,r)=>{
-  const c1=await q1(`SELECT count(*) n FROM users WHERE role<>'admin'`),c2=await q1(`SELECT count(*) n FROM courses`),c3=await q1(`SELECT count(*) n FROM tickets WHERE status<>'inchis'`),c4=await q1(`SELECT count(*) n FROM signals WHERE published=1`),c5=await q1(`SELECT count(*) n FROM messages WHERE deleted=0`),c6=await q1(`SELECT count(*) n FROM users WHERE sub_until IS NOT NULL`);
-  r.send(page(q,'Admin',`${anav}<h1>Panou</h1><div class='grid'><div class='card'><p class='mut'>Clienți</p><b class='pr'>${c1.n}</b><a class='btn' href='/admin/clienti'>Vezi clienții</a></div><div class='card'><p class='mut'>Cursuri</p><b class='pr'>${c2.n}</b><a class='btn' href='/admin/cursuri'>Vezi cursurile</a></div><div class='card'><p class='mut'>Tickete deschise</p><b class='pr'>${c3.n}</b><a class='btn' href='/admin/tickete'>Vezi ticketele</a></div><div class='card'><p class='mut'>Semnale publicate</p><b class='pr'>${c4.n}</b><a class='btn' href='/admin/semnale'>Vezi semnalele</a></div><div class='card'><p class='mut'>Mesaje în chat</p><b class='pr'>${c5.n}</b><a class='btn' href='/admin/chat'>Vezi chat-ul</a></div><div class='card'><p class='mut'>Live</p><a class='btn' href='/admin/live'>Setări live</a></div></div>`))});
-app.get('/admin/cursuri',need,adm,async(q,r)=>{const cs=await qa(`SELECT * FROM courses ORDER BY sort_order,id`);
-  r.send(page(q,'Admin cursuri',`${anav}<h1>Cursuri</h1><p><a class='btn' href='/admin/curs/nou'>Adaugă curs</a></p>${tbl(['Titlu','Slug','Preț','Publicat','Ordine','Acțiuni'],cs.map(c=>[`<a href='/admin/curs/${c.id}'>${esc(c.title)}</a>`,esc(c.slug||'-'),esc(c.price+' '+c.currency),c.published?'da':'nu',c.sort_order||0,`<div style='display:flex;gap:8px;flex-wrap:nowrap'><a class='btn' href='/admin/curs/${c.id}'>Editează</a><form method=post action='/admin/curs/${c.id}/sterge' onsubmit="return confirm('Ștergi acest curs? Se șterg și lecțiile și accesele. Plățile rămân în istoric.')"><button class='btn danger'>Șterge</button></form></div>`]))}`))});
-app.get('/admin/curs/nou',need,adm,async(q,r)=>r.send(page(q,'Curs nou',`${anav}<h1>Curs nou</h1>${courseForm({published:1},'/admin/curs/nou')}<p><a class='btn' href='/admin/cursuri'>Înapoi</a></p>`)));
+  const [c1,c2,c3,c4,c5]=await Promise.all([
+    q1(`SELECT count(*) n FROM users WHERE role<>'admin'`),
+    q1(`SELECT count(*) n FROM courses`),
+    q1(`SELECT count(*) n FROM tickets WHERE status<>'inchis'`),
+    q1(`SELECT count(*) n FROM signals WHERE published=1`),
+    q1(`SELECT count(*) n FROM messages WHERE deleted=0`)
+  ]);
+  const tk=await qa(`SELECT t.id,t.subject,t.status,t.updated_at,u.email,u.name FROM tickets t LEFT JOIN users u ON u.id=t.user_id WHERE t.status<>'inchis' ORDER BY t.updated_at DESC,t.id DESC LIMIT 5`);
+  r.send(page(q,'Admin',ui.adminDash({
+    kpi:[
+      {label:'Clienți',value:c1.n,href:'/admin/clienti'},
+      {label:'Cursuri',value:c2.n,href:'/admin/cursuri'},
+      {label:'Tickete deschise',value:c3.n,href:'/admin/tickete'},
+      {label:'Semnale publicate',value:c4.n,href:'/admin/semnale'},
+      {label:'Mesaje în chat',value:c5.n,href:'/admin/chat'}
+    ],
+    quick:[
+      {t:'Adaugă curs',href:'/admin/curs/nou',i:'▤'},
+      {t:'Adaugă semnal',href:'/admin/semnale',i:'⟠'},
+      {t:'Cupon nou',href:'/admin/cupoane',i:'%'},
+      {t:'Clienți și acces',href:'/admin/clienti',i:'◎'},
+      {t:'Moderează chat',href:'/admin/chat',i:'#'},
+      {t:'Setări live',href:'/admin/live',i:'●'}
+    ],
+    tickets:tk
+  })));
+});
+app.get('/admin/cursuri',need,adm,async(q,r)=>{
+  const cs=await qa(`SELECT * FROM courses ORDER BY sort_order,id`);
+  r.send(page(q,'Admin cursuri',ui.adminCourses({courses:cs})));
+});
+app.get('/admin/curs/nou',need,adm,async(q,r)=>{
+  r.send(page(q,'Curs nou',ui.adminCourseEdit({course:{published:1},lessons:[],action:'/admin/curs/nou'})));
+});
 app.post('/admin/curs/nou',need,adm,async(q,r)=>{const f=cfields(q);if(!f[0])return r.redirect('/admin/curs/nou');
   const id=await ins(`INSERT INTO courses(title,subtitle,slug,price,currency,cover_url,video_url,long_description,sort_order,published,description) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,f[0],...f.slice(1),'Curs video și text The Funded Diaries');
   r.redirect('/admin/curs/'+id)});
 app.get('/admin/curs/:id',need,adm,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
   const ls=await qa(`SELECT id,title,position FROM lessons WHERE course_id=? ORDER BY position,id`,c.id);
-  r.send(page(q,'Editează curs',`${anav}<h1>${esc(c.title)}</h1><p><a class='btn' href='/cursuri/${esc(c.slug||c.id)}' target='_blank'>Vezi pagina publică</a></p>${courseForm(c,'/admin/curs/'+c.id)}<form method=post action='/admin/curs/${c.id}/sterge' onsubmit="return confirm('Ștergi acest curs? Se șterg și lecțiile și accesele. Plățile rămân în istoric.')"><button class='btn danger'>Șterge cursul</button></form><h2>Lecții</h2>${tbl(['Titlu','Ordine',''],ls.map(l=>[esc(l.title),l.position,`<a class='btn' href='/admin/lectie/${l.id}'>Editează</a>`]))}<form method=post action='/admin/curs/${c.id}/lectie' class='f row'><input name='title' placeholder='Titlu lecție nouă' required><input name='position' type='number' value='${ls.length+1}' placeholder='Ordine'><button>Adaugă lecția</button></form><h2>Acces</h2><p><a class='btn' href='/admin/clienti'>Oferă acces din Clienți</a></p>`))});
+  r.send(page(q,'Editează curs',ui.adminCourseEdit({course:c,lessons:ls})));
+});
 app.post('/admin/curs/:id',need,adm,async(q,r)=>{const f=cfields(q);if(!f[0])return r.redirect('/admin/curs/'+q.params.id);
   await run(`UPDATE courses SET title=?,subtitle=?,slug=?,price=?,currency=?,cover_url=?,video_url=?,long_description=?,sort_order=?,published=? WHERE id=?`,...f,q.params.id);
   r.redirect('/admin/curs/'+q.params.id)});
@@ -642,34 +575,37 @@ app.post('/admin/curs/:id/lectie',need,adm,async(q,r)=>{const t=String(q.body.ti
 app.get('/admin/lectie/:id',need,adm,async(q,r)=>{
   const l=await q1(`SELECT * FROM lessons WHERE id=?`,q.params.id);if(!l)return r.sendStatus(404);
   const c=await q1(`SELECT * FROM courses WHERE id=?`,l.course_id);
-  r.send(page(q,'Editează lecția',`${anav}<h1>${esc(l.title)}</h1><p class='mut'>Curs: ${esc(c&&c.title||'-')}</p><form method=post class='f' style='max-width:900px'><label>Titlu<input name='title' value='${esc(l.title)}' required></label><label>Ordine<input name='position' type='number' value='${l.position||0}'></label><label>Video (YouTube sau mp4)<input name='video_url' value='${esc(l.video_url||'')}'></label><label>Textul lecției<textarea name='content' class='big'>${esc(l.content||'')}</textarea></label><button>Salvează</button></form><form method=post action='/admin/lectie/${l.id}/sterge' onsubmit='return confirm(\\\"Ștergi lecția?\\\")'><button class='btn danger'>Șterge lecția</button></form><p><a class='btn' href='/admin/curs/${l.course_id}'>Înapoi la curs</a></p>`))});
+  r.send(page(q,'Editează lecția',ui.adminLesson({lesson:l,course:c||{}})));
+});
 app.post('/admin/lectie/:id',need,adm,async(q,r)=>{const l=await q1(`SELECT * FROM lessons WHERE id=?`,q.params.id);if(!l)return r.sendStatus(404);
   await run(`UPDATE lessons SET title=?,position=?,video_url=?,content=? WHERE id=?`,String(q.body.title||l.title),+q.body.position||0,String(q.body.video_url||''),String(q.body.content||''),l.id);
   r.redirect('/admin/lectie/'+l.id)});
 app.post('/admin/lectie/:id/sterge',need,adm,async(q,r)=>{const l=await q1(`SELECT * FROM lessons WHERE id=?`,q.params.id);if(l)await run(`DELETE FROM lessons WHERE id=?`,l.id);r.redirect('/admin/curs/'+(l?l.course_id:''))});
 app.get('/admin/semnale',need,adm,async(q,r)=>{
   const S=await SETS(),ss=await qa(`SELECT * FROM signals ORDER BY id DESC LIMIT 200`);
-  r.send(page(q,'Admin semnale',`${anav}<h1>Semnale</h1><h2>Setări abonamente</h2><form method=post class='f' style='max-width:760px'><label><input type='checkbox' name='sig_enabled' ${S.sig_enabled==='1'?'checked':''}> Semnalele sunt active pe site</label><label>Text detalii semnale<textarea name='sig_intro' class='big'>${esc(S.sig_intro||'')}</textarea></label><label>Monedă<input name='sig_currency' value='${esc(S.sig_currency||'EUR')}'></label>${PLANS.map(P=>`<label>${esc(S[P.t]||P.k)} — titlu<input name='${P.t}' value='${esc(S[P.t]||'')}'></label><label>${esc(S[P.t]||P.k)} — preț<input name='${P.p}' type='number' step='0.01' min='0' value='${esc(S[P.p]||'0')}'></label><label>${esc(S[P.t]||P.k)} — zile per plată<input name='${P.d}' type='number' min='1' value='${esc(S[P.d]||'30')}'></label><label>${esc(S[P.t]||P.k)} — descriere<input name='${P.x}' value='${esc(S[P.x]||'')}'></label>`).join('')}<button>Salvează setările</button></form><h2>Adaugă semnal</h2>${signalForm({plan:'gold',status:'activ',published:1},'/admin/semnale/nou')}<h2>Toate semnalele (${ss.length})</h2>${tbl(['#','Plan','Pereche','Direcție','Intrare','SL','Ținte','Stare','Publicat',''],ss.map(s=>[s.id,esc(s.plan),esc(s.pair),esc(s.direction),esc(s.entry),esc(s.sl),esc([s.tp1,s.tp2,s.tp3].filter(Boolean).join(' / ')),esc(s.status),s.published?'da':'nu',`<a class='btn' href='/admin/semnale/${s.id}'>Editează</a>`]))}`))});
+  r.send(page(q,'Admin semnale',ui.adminSignals({S,plans:PLANS,signals:ss})));
+});
 app.post('/admin/semnale',need,adm,async(q,r)=>{for(const k of ['sig_intro','sig_currency','sig_gold_title','sig_gold_price','sig_gold_days','sig_gold_desc','sig_platinum_title','sig_platinum_price','sig_platinum_days','sig_platinum_desc'])await setS(k,String(q.body[k]||''));await setS('sig_enabled',q.body.sig_enabled?'1':'0');r.redirect('/admin/semnale')});
 app.post('/admin/semnale/nou',need,adm,async(q,r)=>{const f=sfields(q);await ins(`INSERT INTO signals(plan,pair,direction,entry,sl,tp1,tp2,tp3,status,result,note,published,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,...f,ts());r.redirect('/admin/semnale')});
 app.get('/admin/semnale/:id',need,adm,async(q,r)=>{const s=await q1(`SELECT * FROM signals WHERE id=?`,q.params.id);if(!s)return r.sendStatus(404);
-  r.send(page(q,'Editează semnal',`${anav}<h1>Semnal #${s.id}</h1>${signalForm(s,'/admin/semnale/'+s.id)}<form method=post action='/admin/semnale/${s.id}/sterge' onsubmit='return confirm(\\\"Ștergi semnalul?\\\")'><button class='btn danger'>Șterge semnalul</button></form><p><a class='btn' href='/admin/semnale'>Înapoi</a></p>`))});
+  r.send(page(q,'Editează semnal',ui.adminSignalEdit({signal:s})));
+});
 app.post('/admin/semnale/:id',need,adm,async(q,r)=>{const f=sfields(q);await run(`UPDATE signals SET plan=?,pair=?,direction=?,entry=?,sl=?,tp1=?,tp2=?,tp3=?,status=?,result=?,note=?,published=? WHERE id=?`,...f,q.params.id);r.redirect('/admin/semnale/'+q.params.id)});
 app.post('/admin/semnale/:id/sterge',need,adm,async(q,r)=>{await run(`DELETE FROM signals WHERE id=?`,q.params.id);r.redirect('/admin/semnale')});
 app.get('/admin/clienti',need,adm,async(q,r)=>{
   const s='%'+String(q.query.q||'').trim()+'%';
   const us=await qa(`SELECT u.*,(SELECT count(*) FROM access a WHERE a.user_id=u.id) cs FROM users u WHERE email ILIKE ? OR name ILIKE ? ORDER BY created_at DESC`,s,s);
-  r.send(page(q,'Clienți',`${anav}<h1>Clienți</h1><form class='f row'><input name='q' placeholder='Caută email / nume' value='${esc(q.query.q||'')}'><button>Caută</button></form>${tbl(['Nume','Email','Rol','Înregistrat','Ultimul login (UTC)','IP','Login-uri','Cursuri','Semnale','Stare'],us.map(u=>[`<a href='/admin/client/${u.id}'>${esc(u.name||'-')}</a>`,esc(u.email),u.role,esc(u.created_at),esc(u.last_login||'-'),esc(u.last_ip||'-'),u.login_count,esc(u.cs||'-'),`${sigGold(u)?'G':''}${sigPlat(u)?'P':''}${sigGold(u)||sigPlat(u)?'':'—'}`,u.blocked?'blocat':(muted(u)?'chat oprit':'activ')]))}`))});
+  const now=Date.now();
+  us.forEach(u=>{u.courses=u.cs;u.gold=UPT(u.sig_gold_until)>now;u.plat=UPT(u.sig_platinum_until)>now;u.chatOff=muted(u)});
+  r.send(page(q,'Clienți',ui.adminClients({q:q.query.q||'',users:us})));
+});
 app.get('/admin/client/:id',need,adm,async(q,r)=>{
   const u=await q1(`SELECT * FROM users WHERE id=?`,q.params.id);if(!u)return r.sendStatus(404);
   const ac=await qa(`SELECT c.id,c.title,a.granted_at,a.source FROM access a JOIN courses c ON c.id=a.course_id WHERE a.user_id=?`,u.id);
   const all=await qa(`SELECT id,title FROM courses ORDER BY sort_order,id`);
   const lg=await qa(`SELECT * FROM login_log WHERE user_id=? ORDER BY id DESC LIMIT 25`,u.id);
   const tk=await qa(`SELECT id,subject,status,updated_at FROM tickets WHERE user_id=? ORDER BY id DESC`,u.id);
-  const b=`/admin/client/${u.id}`;
-  const gd=await getS('sig_gold_days'),pd=await getS('sig_platinum_days');
-  const sigs=PLANS.map(P=>`<p>${esc(P.k==='gold'?'Dow Jones Gold':'Dow Jones Platinum')}: ${UPT(u[P.f])>Date.now()?'<b style="color:var(--a3)">activ până la '+esc(u[P.f])+' UTC</b>':'inactiv'}</p><div class='row'><form method=post action='${b}/semnal' class='f row'><input type='hidden' name='plan' value='${P.k}'><input name='days' type='number' min='1' value='${esc((P.k==='gold'?gd:pd)||'30')}'><button>Acordă / prelungește</button></form><form method=post action='${b}/semnal' class='f row'><input type='hidden' name='plan' value='${P.k}'><input type='hidden' name='days' value='0'><button class='btn danger'>Revocă</button></form></div>`).join('');
-  r.send(page(q,u.email,`${anav}<h1>${esc(u.name||u.email)}</h1><p>${esc(u.email)} · ${u.role} · ${u.blocked?'<b class=err>blocat</b>':'activ'}<br>Ultimul login: ${esc(u.last_login||'-')} UTC · IP: ${esc(u.last_ip||'-')} · Login-uri: ${u.login_count}</p><h2>Semnale</h2>${sigs}<h2>Chat</h2><p>${muted(u)?'Chat oprit până la '+esc(u.muted_until)+' UTC':'Poate scrie în chat'}</p><div class='row'><form method=post action='${b}/muta' class='f row'><input name='days' type='number' min='1' value='1'><button>Aplică oprirea în chat</button></form><form method=post action='${b}/muta'><input type='hidden' name='days' value='0'><button class='btn'>Repornește chat-ul</button></form></div><h2>Acces la cursuri</h2>${tbl(['Curs','De la','Sursă',''],ac.map(a=>[esc(a.title),esc(a.granted_at),esc(a.source),`<form method=post action='${b}/revoca/${a.id}'><button class='btn danger'>Revocă</button></form>`]))}<form method=post action='${b}/acorda' class='f row'><select name='course_id'>${all.map(c=>`<option value='${c.id}'>${esc(c.title)}</option>`).join('')}</select><button>Acordă acces</button></form><h2>Tickete</h2>${tbl(['Subiect','Stare','Actualizat',''],tk.map(t=>[`<a href='/tickete/${t.id}'>${esc(t.subject)}</a>`,esc(t.status),esc(String(t.updated_at||'').slice(0,16)),`<a class='btn' href='/tickete/${t.id}'>Deschide</a>`]))}<h2>Acțiuni</h2><div class='row'><form method=post action='${b}/blocheaza'><button class='btn'>${u.blocked?'Deblochează':'Blochează'}</button></form><form method=post action='${b}/parola' class='f row'><input name='pass' type='password' minlength='8' placeholder='Parolă nouă' required><button>Resetează parola</button></form><form method=post action='${b}/sterge' onsubmit='return confirm(\"Ștergi clientul?\")'><button class='btn danger'>Șterge clientul</button></form></div><h2>Istoric autentificări</h2>${tbl(['Data (UTC)','IP','Browser'],lg.map(l=>[esc(l.at),esc(l.ip),esc(l.ua)]))}`));
+  r.send(page(q,u.email,ui.adminClient({u,accesses:ac,courses:all,logins:lg,tickets:tk,plans:PLANS,goldDays:await getS('sig_gold_days'),platDays:await getS('sig_platinum_days')})));
 });
 app.post('/admin/client/:id/acorda',need,adm,async(q,r)=>{await run(`INSERT INTO access(user_id,course_id,source) VALUES(?,?,?) ON CONFLICT DO NOTHING`,q.params.id,q.body.course_id,'manual');r.redirect('/admin/client/'+q.params.id)});
 app.post('/admin/client/:id/revoca/:c',need,adm,async(q,r)=>{await run(`DELETE FROM access WHERE user_id=? AND course_id=?`,q.params.id,q.params.c);r.redirect('/admin/client/'+q.params.id)});
@@ -693,14 +629,18 @@ app.post('/admin/client/:id/sterge',need,adm,async(q,r)=>{if(q.params.id!=q.user
   await run(`DELETE FROM users WHERE id=?`,q.params.id)}r.redirect('/admin/clienti')});
 app.get('/admin/chat',need,adm,async(q,r)=>{
   const ms=await qa(`SELECT m.*,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 ORDER BY m.id DESC LIMIT 300`);
-  r.send(page(q,'Admin chat',`${anav}<h1>Chat clienți</h1><p class='mut'>Poți șterge mesaje și opri chat-ul unui client din pagina lui.</p><form class='f row'><input name='q' placeholder='Caută în chat' value='${esc(q.query.q||'')}'><button>Caută</button></form><div class='grid' style='grid-template-columns:1fr;gap:12px'>${ms.filter(m=>!q.query.q||String(m.body||'').toLowerCase().includes(String(q.query.q).toLowerCase())).map(m=>`<div class='card' style='padding:16px'><p class='mut' style='font-size:14px'><a href='/admin/client/${m.user_id}'>${esc(m.name||m.email||'Client')}</a> · ${esc(String(m.created_at||'').slice(0,16))} UTC</p><div style='white-space:pre-wrap'>${esc(m.body)}</div><form method=post action='/admin/chat/${m.id}/sterge' onsubmit='return confirm(\"Ștergi mesajul?\")'><button class='btn danger'>Șterge</button></form></div>`).join('')||`<p class='mut'>Niciun mesaj.</p>`}</div>`))});
+  r.send(page(q,'Admin chat',ui.adminChat({rows:ms,q:q.query.q||''})));
+});
 app.get('/admin/tickete',need,adm,async(q,r)=>{
   const st=String(q.query.s||''),ts1=await qa(`SELECT t.*,u.email,u.name FROM tickets t LEFT JOIN users u ON u.id=t.user_id ${st?`WHERE t.status=?`:`WHERE t.status<>'inchis'`} ORDER BY t.updated_at DESC, t.id DESC LIMIT 300`,...(st?[st]:[]));
-  r.send(page(q,'Admin tickete',`${anav}<h1>Tickete</h1><div class='row'><a class='btn' href='/admin/tickete'>Deschise</a><a class='btn' href='/admin/tickete?s=toate'>Toate</a><a class='btn' href='/admin/tickete?s=inchis'>Închise</a></div>${tbl(['Subiect','Client','Stare','Deschis','Actualizat',''],ts1.map(t=>[`<a href='/tickete/${t.id}'>${esc(t.subject)}</a>`,`<a href='/admin/client/${t.user_id}'>${esc(t.name||t.email||'-')}</a>`,esc(t.status),esc(String(t.created_at||'').slice(0,16)),esc(String(t.updated_at||'').slice(0,16)),`<a class='btn' href='/tickete/${t.id}'>Deschide</a>`]))}`))});
+  r.send(page(q,'Admin tickete',ui.adminTickets({filter:st,rows:ts1})));
+});
 app.get('/admin/tickete/:id',need,adm,async(q,r)=>r.redirect('/tickete/'+q.params.id));
 app.post('/admin/tickete/:id/stare',need,adm,async(q,r)=>{const s=String(q.body.status||'deschis');if(['deschis','in lucru','inchis'].includes(s))await run(`UPDATE tickets SET status=?,updated_at=? WHERE id=?`,s,ts(),q.params.id);r.redirect('/admin/tickete/'+q.params.id)});
 app.get('/admin/abonament',need,adm,async(q,r)=>r.redirect('/admin/semnale'));
-app.get('/admin/live',need,adm,async(q,r)=>r.send(page(q,'Live admin',`${anav}<h1>Setări Live</h1><form method=post class='f'><label><input type='checkbox' name='is_live' ${await getS('is_live')==='1'?'checked':''}> Suntem LIVE acum</label><input name='live_embed' placeholder='Link embed (YouTube live / Vimeo / alt player)' value='${esc(await getS('live_embed'))}'><input name='live_schedule' placeholder='Program, ex. Luni–Vineri 10:00' value='${esc(await getS('live_schedule'))}'><button>Salvează</button></form>`)));
+app.get('/admin/live',need,adm,async(q,r)=>{
+  r.send(page(q,'Live admin',ui.adminLive({on:await getS('is_live')==='1',embed:await getS('live_embed'),schedule:await getS('live_schedule')})));
+});
 app.post('/admin/live',need,adm,async(q,r)=>{await setS('is_live',q.body.is_live?'1':'0');await setS('live_embed',q.body.live_embed||'');await setS('live_schedule',q.body.live_schedule||'');r.redirect('/admin/live')});
 const mask=s=>String(s||'').replace(/:\/\/([^:\/]+):([^@\/]+)@/,'://$1:***@');
 const hint=(m,c)=>{const g=cfg(),a=[];if(g.placeholder)a.push('Șterge parantezele pătrate [ ] din jurul parolei.');if(g.atCount>1)a.push('Parola conține @ — în șir scrie %40 în locul lui.');m=String(m||'')+' '+String(c||'');if(/password authentication failed/i.test(m))a.push('Parola din șir nu e corectă pentru user-ul '+g.user+'.');else if(/tenant\/user.*not found|Tenant or user not found/i.test(m))a.push('Ref-ul sau regiunea din șir nu corespunde proiectului. Ia șirul din Supabase → Connect → Transaction pooler.');else if(/ENOTFOUND|EAI_AGAIN/i.test(m))a.push('Host-ul din șir nu există — verifică regiunea și ref-ul.');else if(/ECONNREFUSED|ETIMEDOUT|timeout/i.test(m))a.push('Folosește pooler-ul (port 6543), nu conexiunea directă (5432).');else if(/certificate|self.signed/i.test(m))a.push('Problemă de certificat SSL.');return a.join(' ')};
@@ -715,7 +655,7 @@ app.post('/admin/signotes/:plan/adauga',adm,async(q,r)=>{
 app.get('/admin/signotes/:id',adm,async(q,r)=>{
   const n=await q1(`SELECT * FROM signotes WHERE id=?`,q.params.id);
   if(!n)return r.sendStatus(404);
-  r.send(page(q,'Editează mesajul',`<h1>Editează mesajul</h1><form method=post class='f'><textarea name='body' maxlength='4000' required>${esc(n.body)}</textarea><button>Salvează</button></form><p class='mut'><a href='/semnale'>Înapoi la semnale</a></p>`));
+  r.send(page(q,'Editează mesajul',ui.adminNoteEdit({note:n})));
 });
 app.post('/admin/signotes/:id',adm,async(q,r)=>{
   const b=String(q.body.body||'').trim().slice(0,4000);
