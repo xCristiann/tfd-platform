@@ -531,18 +531,23 @@ app.get('/media/:id',need,async(q,r)=>{
 });
 app.post('/upload',need,express.raw({type:'*/*',limit:'6mb'}),async(q,r)=>{
   const body=Buffer.isBuffer(q.body)?q.body:Buffer.alloc(0);
-  const mime=String(q.query.mime||'application/octet-stream').toLowerCase().slice(0,80);
   if(!body.length)return r.status(400).json({err:'Fișier gol'});
-  const clean=mime.replace(/[^a-z0-9.+-]/g,'')||'application/octet-stream';
+  const want=String(q.query.mime||'').toLowerCase().slice(0,80);
+  const rawName=String(q.query.name||'file').slice(0,120);
+  const byExt=/\.(mp4|m4v)$/i.test(rawName)?'video/mp4':/\.webm$/i.test(rawName)?'video/webm':/\.mov$/i.test(rawName)?'video/quicktime':/\.jpe?g$/i.test(rawName)?'image/jpeg':/\.png$/i.test(rawName)?'image/png':/\.gif$/i.test(rawName)?'image/gif':/\.webp$/i.test(rawName)?'image/webp':'';
+  let id=+q.query.id||0,rec=null;
+  if(id){
+    rec=await q1(`SELECT mime,size FROM media WHERE id=?`,id);
+    if(!rec)return r.status(404).json({err:'Fișierul nu există'});
+    if((+rec.size||0)+body.length>400*1024*1024)return r.status(413).json({err:'Fișierul e prea mare (max 400 MB)'});
+  }
+  let mime=String((rec&&rec.mime)||want||'').toLowerCase();
+  if(!mime||mime==='application/octet-stream')mime=byExt;
   if(!/^image\//.test(mime)&&!/^video\//.test(mime))return r.status(400).json({err:'Sunt permise doar poze și video'});
   if(/^video\//.test(mime)&&!isAdm(q.user))return r.status(403).json({err:'Doar adminul încarcă video'});
-  let id=+q.query.id||0;
-  if(id){
-    const cur=await q1(`SELECT size FROM media WHERE id=?`,id);
-    if(!cur)return r.status(404).json({err:'Fișierul nu există'});
-    if((+cur.size||0)+body.length>400*1024*1024)return r.status(413).json({err:'Fișierul e prea mare (max 400 MB)'});
-  }else{
-    id=await ins(`INSERT INTO media(name,mime,size,created_at) VALUES(?,?,?,?)`,String(q.query.name||'file').slice(0,120),clean,0,ts());
+  if(!id){
+    const clean=mime.replace(/[^a-z0-9.+-]/g,'')||'application/octet-stream';
+    id=await ins(`INSERT INTO media(name,mime,size,created_at) VALUES(?,?,?,?)`,rawName,clean,0,ts());
   }
   await run(`UPDATE media SET data=COALESCE(data,'')||?,size=COALESCE(size,0)+? WHERE id=?`,body,body.length,id);
   r.json({id,size:body.length});
