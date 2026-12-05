@@ -88,6 +88,8 @@ const DDL=[
 const SEEDS=[['sig_enabled','1'],['sig_intro','Semnale pe Dow Jones Gold și Dow Jones Platinum, la ora 16:00, respectiv 13:10, ora României. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.'],['sig_gold_title','Dow Jones Gold'],['sig_gold_price','49'],['sig_gold_days','30'],['sig_gold_desc','Semnale Dow Jones Gold, de la ora 16:00, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. După activare primești încă un ordin stop, pe care îl plasezi din nou.'],['sig_platinum_title','Dow Jones Platinum'],['sig_platinum_price','99'],['sig_platinum_days','30'],['sig_platinum_desc','Semnale Dow Jones Platinum, de la ora 13:10, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. Ordinul neactivat se plasează din nou, cu un lot de 7 ori mai mare decât lotul ordinului activat.']];
 async function migrate(){
   for(const s of DDL)await run(s);
+  // cursurile vechi aveau video-ul pe lecții; acum există un singur video pe curs
+  await run(`UPDATE courses SET video_url=(SELECT l.video_url FROM lessons l WHERE l.course_id=courses.id AND l.video_url IS NOT NULL AND l.video_url<>'' ORDER BY l.position,l.id LIMIT 1) WHERE (video_url IS NULL OR video_url='') AND EXISTS(SELECT 1 FROM lessons l2 WHERE l2.course_id=courses.id AND l2.video_url IS NOT NULL AND l2.video_url<>'')`);
   for(const [a,b] of [['Curs DowJones Gold','Curs Dow Jones Gold'],['Curs DowJones Platinum','Curs Dow Jones Platinum']])await run(`UPDATE courses SET title=? WHERE title=?`,b,a);
   for(const c of await qa(`SELECT id,title FROM courses WHERE slug IS NULL OR slug=''`))await run(`UPDATE courses SET slug=? WHERE id=?`,slugify(c.title),c.id);
   for(const [k,v] of SEEDS)await run(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT DO NOTHING`,k,v);
@@ -284,7 +286,7 @@ app.get('/cursuri',async(q,r)=>{
 app.get('/cursuri/:slug',async(q,r)=>{
   const c=await getCourse(q.params.slug);if(!c||(!c.published&&!isAdm(q.user)))return r.sendStatus(404);
   if(q.query.sess&&await verifySess(q))return r.redirect(courseUrl(c));
-  const ls=await qa(`SELECT title FROM lessons WHERE course_id=? ORDER BY position,id`,c.id),own=await hasCourse(q.user,c.id);
+  const own=await hasCourse(q.user,c.id);
   const cv=await couponFor(q.query.cupon,'curs'),admin=isAdm(q.user);
   let buy='';
   if(own){
@@ -295,7 +297,7 @@ app.get('/cursuri/:slug',async(q,r)=>{
   }else{
     buy=`<div class='card' style='padding:22px'><p class='mut' style='margin:0'>Cursul va fi disponibil în curând.</p></div>`;
   }
-  r.send(page(q,c.title,ui.courseDetail({course:c,lessons:ls,own,buy,strat:stratHtml(c)})));
+  r.send(page(q,c.title,ui.courseDetail({course:c,own,buy,strat:stratHtml(c)})));
 });
 app.post('/cumpara/:id',need,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
@@ -334,9 +336,10 @@ app.post('/cont/profil',need,express.urlencoded({extended:false}),async(q,r)=>{
 });
 app.get('/curs/:slug',need,async(q,r)=>{
   const c=await getCourse(q.params.slug);if(!c)return r.sendStatus(404);
-  if(!await hasCourse(q.user,c.id))return r.redirect('/cursuri/'+(c.slug||c.id));
-  const ls=await qa(`SELECT * FROM lessons WHERE course_id=? ORDER BY position,id`,c.id),l=ls.find(x=>x.id==q.query.l)||ls[0];
-  r.send(page(q,c.title,ui.coursePlayer({course:c,lessons:ls,lesson:l||null,strat:stratHtml(c),video:l?(vids(l.video_url)||ui.videoBox('',l.title)):''})));
+  if(q.query.sess)await verifySess(q);
+  const own=await hasCourse(q.user,c.id);
+  if(!own)return r.redirect('/cursuri/'+(c.slug||c.id));
+  r.send(page(q,c.title,ui.coursePlayer({course:c,strat:stratHtml(c),video:ui.videoBox(c.video_url,c.title)})));
 });
 app.get('/live',need,async(q,r)=>{
   const hasAny=await q1(`SELECT 1 x FROM access WHERE user_id=?`,q.user.id);
@@ -671,15 +674,14 @@ app.get('/admin/cursuri',need,adm,async(q,r)=>{
   r.send(page(q,'Admin cursuri',ui.adminCourses({courses:cs})));
 });
 app.get('/admin/curs/nou',need,adm,async(q,r)=>{
-  r.send(page(q,'Curs nou',ui.adminCourseEdit({course:{published:1},lessons:[],action:'/admin/curs/nou'})));
+  r.send(page(q,'Curs nou',ui.adminCourseEdit({course:{published:1},action:'/admin/curs/nou'})));
 });
 app.post('/admin/curs/nou',need,adm,async(q,r)=>{const f=cfields(q);if(!f[0])return r.redirect('/admin/curs/nou');
   const id=await ins(`INSERT INTO courses(title,subtitle,slug,price,currency,cover_url,video_url,long_description,sort_order,published,description) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,f[0],...f.slice(1),'Curs video și text The Funded Diaries');
   r.redirect('/admin/curs/'+id)});
 app.get('/admin/curs/:id',need,adm,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
-  const ls=await qa(`SELECT id,title,position FROM lessons WHERE course_id=? ORDER BY position,id`,c.id);
-  r.send(page(q,'Editează curs',ui.adminCourseEdit({course:c,lessons:ls})));
+  r.send(page(q,'Editează curs',ui.adminCourseEdit({course:c})));
 });
 app.post('/admin/curs/:id',need,adm,async(q,r)=>{const f=cfields(q);if(!f[0])return r.redirect('/admin/curs/'+q.params.id);
   await run(`UPDATE courses SET title=?,subtitle=?,slug=?,price=?,currency=?,cover_url=?,video_url=?,long_description=?,sort_order=?,published=? WHERE id=?`,...f,q.params.id);
@@ -693,16 +695,6 @@ app.post('/admin/curs/:id/sterge',need,adm,async(q,r)=>{
   }
   r.redirect('/admin/cursuri');
 });
-app.post('/admin/curs/:id/lectie',need,adm,async(q,r)=>{const t=String(q.body.title||'').trim();if(t)await ins(`INSERT INTO lessons(course_id,position,title,video_url,content) VALUES(?,?,?,?,?)`,q.params.id,+q.body.position||0,t,'','');r.redirect('/admin/curs/'+q.params.id)});
-app.get('/admin/lectie/:id',need,adm,async(q,r)=>{
-  const l=await q1(`SELECT * FROM lessons WHERE id=?`,q.params.id);if(!l)return r.sendStatus(404);
-  const c=await q1(`SELECT * FROM courses WHERE id=?`,l.course_id);
-  r.send(page(q,'Editează lecția',ui.adminLesson({lesson:l,course:c||{}})));
-});
-app.post('/admin/lectie/:id',need,adm,async(q,r)=>{const l=await q1(`SELECT * FROM lessons WHERE id=?`,q.params.id);if(!l)return r.sendStatus(404);
-  await run(`UPDATE lessons SET title=?,position=?,video_url=?,content=? WHERE id=?`,String(q.body.title||l.title),+q.body.position||0,String(q.body.video_url||''),String(q.body.content||''),l.id);
-  r.redirect('/admin/lectie/'+l.id)});
-app.post('/admin/lectie/:id/sterge',need,adm,async(q,r)=>{const l=await q1(`SELECT * FROM lessons WHERE id=?`,q.params.id);if(l)await run(`DELETE FROM lessons WHERE id=?`,l.id);r.redirect('/admin/curs/'+(l?l.course_id:''))});
 app.get('/admin/semnale',need,adm,async(q,r)=>{
   const S=await SETS(),ss=await qa(`SELECT * FROM signals ORDER BY id DESC LIMIT 200`);
   r.send(page(q,'Admin semnale',ui.adminSignals({S,plans:PLANS,signals:ss})));
