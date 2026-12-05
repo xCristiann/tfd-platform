@@ -71,6 +71,8 @@ const DDL=[
 `UPDATE messages SET channel='general' WHERE channel IS NULL OR channel=''`,
 `ALTER TABLE users ADD COLUMN IF NOT EXISTS muted_reason TEXT`,
 `CREATE TABLE IF NOT EXISTS media(id SERIAL PRIMARY KEY,name TEXT,mime TEXT,size INTEGER DEFAULT 0,data BYTEA,created_at TEXT)`,
+`CREATE TABLE IF NOT EXISTS media_chunks(id SERIAL PRIMARY KEY,media_id INTEGER NOT NULL,pos INTEGER NOT NULL,len INTEGER NOT NULL,data BYTEA)`,
+`CREATE UNIQUE INDEX IF NOT EXISTS media_chunks_u ON media_chunks(media_id,pos)`,
 `CREATE TABLE IF NOT EXISTS mod_log(id SERIAL PRIMARY KEY,user_id INTEGER,by_id INTEGER,action TEXT,minutes INTEGER,reason TEXT,created_at TEXT)`,
 `CREATE TABLE IF NOT EXISTS message_reactions(id SERIAL PRIMARY KEY,message_id INTEGER NOT NULL,user_id INTEGER NOT NULL,emoji TEXT NOT NULL,created_at TEXT,UNIQUE(message_id,user_id,emoji))`,
 `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT`,
@@ -396,8 +398,9 @@ const chatScore=u=>{const r=chatRanks(u).map(b=>b.t);return (r.includes('Admin')
 const CHANNELS=[{k:'general',t:'chat-general',i:'#'},{k:'dovezi',t:'dovezi',i:'▣'}];
 const chatChannel=c=>CHANNELS.find(x=>x.k===String(c||''))||CHANNELS[0];
 const mediaUrl=u=>/^\/media\/\d+$/.test(String(u||''))?String(u):'';
-app.get('/chat',need,async(q,r)=>{
-  const ch=chatChannel(q.query.c),isAdmin=isAdm(q.user);
+const h32=s=>{let h=5381;for(let i=0;i<s.length;i++)h=(((h<<5)+h)^s.charCodeAt(i))>>>0;return h.toString(36)};
+const chatData=async(q,ch)=>{
+  const isAdmin=isAdm(q.user);
   const us=await qa(`SELECT u.id,u.name,u.email,u.role,u.sig_gold_until,u.sig_platinum_until,u.muted_until,u.muted_reason,u.avatar_url,(SELECT string_agg(c.title,'|') FROM access a JOIN courses c ON c.id=a.course_id WHERE a.user_id=u.id) titles FROM users u ORDER BY u.id`);
   const byId={};us.forEach(u=>byId[u.id]=u);
   const rows=(await qa(`SELECT m.id,m.body,m.created_at,m.user_id,m.parent_id,m.image,m.pinned FROM messages m WHERE m.deleted=0 AND COALESCE(m.channel,'general')=? ORDER BY m.id DESC LIMIT 200`,ch.k)).reverse();
@@ -462,15 +465,31 @@ app.get('/chat',need,async(q,r)=>{
   }).join('');
   const empty=ch.k==='dovezi'?'Nicio dovadă încă. Încarcă primul screenshot.':'Niciun mesaj încă. Scrie primul!';
   const list=bubbles||`<div class="dc-empty">${empty}</div>`;
-  r.send(page(q,'Chat',ui.chatPage({list,side,members:us.length,messages:rows.length,canWrite:!muted(q.user),muteUntil:q.user.muted_until||'',emo,channel:ch,channels:CHANNELS,pinned:pinnedHtml,isAdmin,meId:q.user.id})));
+  return {list,hash:h32(list),side,pinned:pinnedHtml,emo,members:us.length,count:rows.length,canWrite:!muted(q.user),channel:ch.k};
+};
+const isXhr=q=>q.get('x-partial')==='1'||String(q.query.p||'')==='1';
+app.get('/chat',need,async(q,r)=>{
+  const ch=chatChannel(q.query.c),o=await chatData(q,ch);
+  if(isXhr(q))return r.json(o);
+  r.send(page(q,'Chat',ui.chatPage({list:o.list,hash:o.hash,side:o.side,members:o.members,messages:o.count,canWrite:o.canWrite,muteUntil:q.user.muted_until||'',emo:o.emo,channel:ch,channels:CHANNELS,pinned:o.pinned,isAdmin:isAdm(q.user),meId:q.user.id})));
 });
 app.post('/chat',need,async(q,r)=>{
   const ch=chatChannel(q.body.c),back='/chat?c='+ch.k;
-  if(muted(q.user))return r.redirect(back);
+  if(muted(q.user))return isXhr(q)?r.status(403).json({err:'Ai chat-ul oprit până la '+(q.user.muted_until||'')+' UTC.'}):r.redirect(back);
   const b=String(q.body.body||'').trim().slice(0,1000);
   const img=mediaUrl(q.body.image);
   const replyTo=+q.body.reply_to||null;
   if(b||img)await ins(`INSERT INTO messages(user_id,body,created_at,parent_id,channel,image) VALUES(?,?,?,?,?,?)`,q.user.id,b,ts(),replyTo,ch.k,img);
+  if(isXhr(q))return r.json(await chatData(q,ch));
+  r.redirect(back);
+});
+app.post('/chat/:id/sterge',need,async(q,r)=>{
+  const back='/chat?c='+chatChannel(q.body&&q.body.c).k;
+  const m=await q1(`SELECT user_id FROM messages WHERE id=?`,q.params.id);
+  if(!m)return isXhr(q)?r.status(404).json({err:'Mesajul nu există.'}):r.redirect(back);
+  if(m.user_id!==q.user.id&&!isAdm(q.user))return isXhr(q)?r.status(403).json({err:'Nu poți șterge acest mesaj.'}):r.redirect(back);
+  await run(`UPDATE messages SET deleted=1,deleted_by=? WHERE id=?`,q.user.id,q.params.id);
+  if(isXhr(q))return r.json(await chatData(q,chatChannel(q.body&&q.body.c)));
   r.redirect(back);
 });
 app.post('/chat/:id/react',need,async(q,r)=>{
@@ -492,14 +511,20 @@ app.post('/chat/:id/pin',need,adm,async(q,r)=>{
       await run(`UPDATE messages SET pinned=1,pinned_at=? WHERE id=?`,ts(),m.id);
     }
   }
+  if(isXhr(q))return r.json(await chatData(q,chatChannel(q.body.c)));
   r.redirect(back);
 });
 app.post('/chat/mute/:uid',need,adm,async(q,r)=>{
-  const back='/chat?c='+chatChannel(q.body.c).k;
-  const uid=+q.params.uid,min=Math.max(0,Math.round(+q.body.minutes||0));
-  if(!uid||uid===q.user.id)return r.redirect(back);
+  const ch0=chatChannel(q.body.c),back='/chat?c='+ch0.k;
+  const uid=+q.params.uid,rawMin=String(q.body.minutes==null?'':q.body.minutes).trim().toLowerCase();
+  const min=(rawMin===''||rawMin==='0'||rawMin==='unmute')?0:Math.max(1,Math.round(+rawMin||0));
+  const fin=async err=>{
+    if(isXhr(q)){const o=await chatData(q,ch0);if(err)o.err=err;return r.json(o)}
+    return r.redirect(back);
+  };
+  if(!uid||uid===q.user.id)return fin('Nu poți modera propriul cont.');
   const u=await q1(`SELECT id FROM users WHERE id=?`,uid);
-  if(!u)return r.redirect(back);
+  if(!u)return fin('Clientul nu există.');
   if(min>0){
     await run(`UPDATE users SET muted_until=?,muted_reason=? WHERE id=?`,until(null,min/1440),String(q.body.reason||'').slice(0,160),uid);
     try{await ins(`INSERT INTO mod_log(user_id,by_id,action,minutes,reason,created_at) VALUES(?,?,?,?,?,?)`,uid,q.user.id,'mute',min,String(q.body.reason||'').slice(0,160),ts())}catch(e){}
@@ -507,7 +532,7 @@ app.post('/chat/mute/:uid',need,adm,async(q,r)=>{
     await run(`UPDATE users SET muted_until=NULL,muted_reason=NULL WHERE id=?`,uid);
     try{await ins(`INSERT INTO mod_log(user_id,by_id,action,minutes,reason,created_at) VALUES(?,?,?,?,?,?)`,uid,q.user.id,'unmute',0,'',ts())}catch(e){}
   }
-  r.redirect(back);
+  return fin();
 });
 const mtOk=m=>/^(image|video)\/[a-z0-9.+-]+$/i.test(String(m||''));
 const mimeOfName=f=>{const s=String(f||'');return /\.(mp4|m4v)$/i.test(s)?'video/mp4':/\.webm$/i.test(s)?'video/webm':/\.mov$/i.test(s)?'video/quicktime':/\.jpe?g$/i.test(s)?'image/jpeg':/\.png$/i.test(s)?'image/png':/\.gif$/i.test(s)?'image/gif':/\.webp$/i.test(s)?'image/webp':''};
@@ -525,9 +550,22 @@ app.get('/media/:id',need,async(q,r)=>{
     code=206;
   }
   if(end-start+1>MAX){end=start+MAX-1;if(code===200)code=206;}
-  const from=Math.round(start)+1,count=Math.round(end-start+1);
-  const row=await q1(`SELECT substring(data from ${from} for ${count}) d FROM media WHERE id=?`,m.id);
-  const buf=(row&&row.d)||Buffer.alloc(0);
+  const count=end-start+1;
+  let buf=Buffer.alloc(0);
+  const parts=await qa(`SELECT pos,data FROM media_chunks WHERE media_id=? AND pos<=? AND pos+len>? ORDER BY pos`,m.id,end,start);
+  if(parts.length){
+    const acc=[];
+    for(const p of parts){
+      const d=Buffer.isBuffer(p.data)?p.data:Buffer.from(p.data||[]);
+      const a=Math.max(start,+p.pos),b=Math.min(end,+p.pos+d.length-1);
+      if(b>=a)acc.push(d.slice(a-+p.pos,b-+p.pos+1));
+    }
+    buf=Buffer.concat(acc);
+  }else{
+    const row=await q1(`SELECT substring(data from ${Math.round(start)+1} for ${count}) d FROM media WHERE id=?`,m.id);
+    buf=(row&&row.d)||Buffer.alloc(0);
+  }
+  if(!buf.length)return r.sendStatus(404);
   const h={'Content-Type':mtOk(m.mime)?m.mime:(mimeOfName(m.name)||'application/octet-stream'),'Content-Length':String(buf.length),'Accept-Ranges':'bytes','Cache-Control':'private,max-age=86400'};
   if(code===206)h['Content-Range']='bytes '+start+'-'+(start+buf.length-1)+'/'+size;
   r.status(code).set(h).send(buf);
@@ -542,7 +580,7 @@ app.post('/upload',need,express.raw({type:'*/*',limit:'6mb'}),async(q,r)=>{
   if(id){
     rec=await q1(`SELECT mime,size FROM media WHERE id=?`,id);
     if(!rec)return r.status(404).json({err:'Fișierul nu există'});
-    if((+rec.size||0)+body.length>400*1024*1024)return r.status(413).json({err:'Fișierul e prea mare (max 400 MB)'});
+    if((+rec.size||0)>400*1024*1024)return r.status(413).json({err:'Fișierul e prea mare (max 400 MB)'});
   }
   let mime=String((rec&&rec.mime)||'').toLowerCase();
   if(!mtOk(mime))mime=want;
@@ -554,8 +592,12 @@ app.post('/upload',need,express.raw({type:'*/*',limit:'6mb'}),async(q,r)=>{
   }else if(rec&&String(rec.mime||'')!==mime){
     await run(`UPDATE media SET mime=? WHERE id=?`,mime,id);
   }
-  await run(`UPDATE media SET data=COALESCE(data,'')||?,size=COALESCE(size,0)+? WHERE id=?`,body,body.length,id);
-  r.json({id,size:body.length});
+  let pos=(q.query.off==null||q.query.off==='')?(+((rec&&rec.size)||0)):Math.round(+q.query.off||0);
+  if(!(pos>=0))pos=0;
+  if(pos>400*1024*1024)return r.status(413).json({err:'Fișierul e prea mare (max 400 MB)'});
+  await run(`INSERT INTO media_chunks(media_id,pos,len,data) VALUES(?,?,?,?) ON CONFLICT(media_id,pos) DO UPDATE SET data=excluded.data,len=excluded.len`,id,pos,body.length,body);
+  await run(`UPDATE media SET size=(SELECT COALESCE(MAX(pos+len),0) FROM media_chunks WHERE media_id=?) WHERE id=?`,id,id);
+  r.json({id,size:body.length,off:pos});
 });
 app.post('/admin/chat/:id/sterge',adm,async(q,r)=>{await run(`UPDATE messages SET deleted=1,deleted_by=? WHERE id=?`,q.user.id,q.params.id);r.redirect('/admin/chat')});
 app.get('/tickete',need,async(q,r)=>{
@@ -776,6 +818,6 @@ app.post('/admin/cupoane/:id',need,adm,async(q,r)=>{
 });
 app.post('/admin/cupoane/:id/sterge',need,adm,async(q,r)=>{await run(`DELETE FROM coupons WHERE id=?`,q.params.id);r.redirect('/admin/cupoane')});
 app.get('/health',async(q,r)=>{const o={cfg:cfg(),views:fs.existsSync(path.join(ROOT,'views','landing.html')),css:fs.existsSync(path.join(ROOT,'public','app.css')),db:'ok'};try{await db.ensure();await q1('SELECT 1 x')}catch(e){const hm=String(e&&e.message||e).split('\n')[0];o.db='eroare: '+(e&&e.code?e.code+': ':'')+hm;o.hint=hint(hm,cfg().placeholder?'YOUR-DATABASE-PASSWORD':'')}r.json(o)});
-app.use((e,q,r,n)=>{console.error('SERVER ERROR:',e);if(r.headersSent)return n(e);const m=String(e&&e.message||e),info=JSON.stringify({cfg:cfg(),code:(e&&e.code)||'',message:m},null,1);const hh=hint(m,cfg().placeholder?'YOUR-DATABASE-PASSWORD':'');r.status(500).send(page(q,'Eroare',q.query.debug==='0'?'<h1>A aparut o eroare</h1><p>Reincearca in cateva minute.</p>':`<h1>Eroare server</h1>${hh?`<p class=hint style="font-size:19px;color:#ffc857;border-left:4px solid #ffc857;padding:10px 14px;background:#241012;border-radius:8px">${esc(hh)}</p>`:''}<p class=err>${esc(mask(m))}</p><pre class=cfg style="white-space:pre-wrap;font-size:13px;background:#1b0d10;padding:14px;border-radius:10px">${esc(mask(info))}</pre><pre style="white-space:pre-wrap;font-size:11px;opacity:.6">${esc(mask(String(e&&e.stack||e).slice(0,2500)))}</pre>`))});
+app.use((e,q,r,n)=>{console.error('SERVER ERROR:',e);if(r.headersSent)return n(e);if(/^\/upload/.test(String(q.path||'')))return r.status(500).json({err:'Eroare server: '+String((e&&e.message)||e).slice(0,180)});const m=String(e&&e.message||e),info=JSON.stringify({cfg:cfg(),code:(e&&e.code)||'',message:m},null,1);const hh=hint(m,cfg().placeholder?'YOUR-DATABASE-PASSWORD':'');r.status(500).send(page(q,'Eroare',q.query.debug==='0'?'<h1>A aparut o eroare</h1><p>Reincearca in cateva minute.</p>':`<h1>Eroare server</h1>${hh?`<p class=hint style="font-size:19px;color:#ffc857;border-left:4px solid #ffc857;padding:10px 14px;background:#241012;border-radius:8px">${esc(hh)}</p>`:''}<p class=err>${esc(mask(m))}</p><pre class=cfg style="white-space:pre-wrap;font-size:13px;background:#1b0d10;padding:14px;border-radius:10px">${esc(mask(info))}</pre><pre style="white-space:pre-wrap;font-size:11px;opacity:.6">${esc(mask(String(e&&e.stack||e).slice(0,2500)))}</pre>`))});
 if(!process.env.VERCEL)app.listen(process.env.PORT||3000,()=>console.log('http://localhost:'+(process.env.PORT||3000)));
 module.exports=app;
