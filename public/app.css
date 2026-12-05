@@ -801,3 +801,31 @@ main > .sub a:hover{color:var(--text);border-color:var(--line2);background:rgba(
 
 .btn.danger{color:#FF9B9B;background:rgba(255,90,95,.08);border-color:rgba(255,90,95,.25)}
 .btn.danger:hover{background:rgba(255,90,95,.14)}
+
+/* ── chenar video tutorial (pagina cursului) ───────── */
+.course-video{
+  margin:26px 0 8px;padding:10px;border-radius:22px;
+  border:1px solid rgba(255,255,255,.1);
+  background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012));
+  box-shadow:0 24px 60px rgba(0,0,0,.35);
+}
+.course-video .cv-head{display:flex;align-items:center;gap:8px;padding:4px 8px 11px;font-family:var(--mono);font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+.course-video .cv-head span::before{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--a1);margin-right:7px;vertical-align:middle}
+.course-video .cv-tag{margin-left:auto;letter-spacing:.1em;opacity:.7}
+.course-video video,.course-video iframe{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:15px;background:#000}
+.course-video .cv-empty{
+  display:grid;place-items:center;gap:6px;aspect-ratio:16/9;border-radius:15px;
+  border:1px dashed rgba(255,255,255,.14);background:radial-gradient(600px 300px at 50% 0%,rgba(255,90,95,.07),transparent 70%),rgba(0,0,0,.28);
+  color:var(--dim);font-size:13px;text-align:center;padding:24px;
+}
+.course-video .cv-empty b{display:block;color:var(--muted);font-size:14.5px;font-weight:500}
+.course-video .cv-empty span{display:block;margin-top:4px;font-size:12px}
+
+/* ── uploader video în admin ───────────────────────── */
+.up{display:block;border:1px solid var(--line);border-radius:14px;padding:14px;background:rgba(255,255,255,.02)}
+.up-lbl{display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin-bottom:10px}
+.up-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.up-row input[type=file]{font-size:12.5px;color:var(--muted);max-width:100%}
+.up-bar{height:6px;border-radius:99px;background:rgba(255,255,255,.07);margin-top:12px;overflow:hidden}
+.up-bar i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#FFD9C6,#FF6B6B);transition:width .25s var(--ease)}
+.up-note{font-size:11.5px;color:var(--dim);margin-top:8px;word-break:break-all}

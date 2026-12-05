@@ -27,7 +27,7 @@ app.post('/stripe/webhook',express.raw({type:'application/json'}),async(q,r)=>{
   }
   r.json({received:true});
 });
-app.use(express.urlencoded({extended:false}));
+app.use(express.urlencoded({extended:false,limit:'8mb'}));
 app.use(express.static(path.join(ROOT,'public'),{index:false}));
 app.use((q,r,n)=>{r.set('Cache-Control','no-store');n()});
 const SECRETS=String(process.env.SESSION_SECRET||'').split(',').map(x=>x.trim()).filter(Boolean);if(!SECRETS.length){if(process.env.NODE_ENV==='production')throw new Error('Lipsește SESSION_SECRET');SECRETS.push('dev-secret')}
@@ -64,6 +64,14 @@ const DDL=[
 `CREATE TABLE IF NOT EXISTS signals(id SERIAL PRIMARY KEY,plan TEXT DEFAULT 'gold',pair TEXT,direction TEXT,entry TEXT,sl TEXT,tp1 TEXT,tp2 TEXT,tp3 TEXT,status TEXT DEFAULT 'activ',result TEXT,note TEXT,published INTEGER DEFAULT 1,created_at TEXT)`,
 `CREATE TABLE IF NOT EXISTS messages(id SERIAL PRIMARY KEY,user_id INTEGER,body TEXT NOT NULL,created_at TEXT,deleted INTEGER DEFAULT 0,deleted_by INTEGER,parent_id INTEGER)`,
 `ALTER TABLE messages ADD COLUMN IF NOT EXISTS parent_id INTEGER`,
+`ALTER TABLE messages ADD COLUMN IF NOT EXISTS channel TEXT DEFAULT 'general'`,
+`ALTER TABLE messages ADD COLUMN IF NOT EXISTS image TEXT DEFAULT ''`,
+`ALTER TABLE messages ADD COLUMN IF NOT EXISTS pinned INTEGER DEFAULT 0`,
+`ALTER TABLE messages ADD COLUMN IF NOT EXISTS pinned_at TEXT`,
+`UPDATE messages SET channel='general' WHERE channel IS NULL OR channel=''`,
+`ALTER TABLE users ADD COLUMN IF NOT EXISTS muted_reason TEXT`,
+`CREATE TABLE IF NOT EXISTS media(id SERIAL PRIMARY KEY,name TEXT,mime TEXT,size INTEGER DEFAULT 0,data BYTEA,created_at TEXT)`,
+`CREATE TABLE IF NOT EXISTS mod_log(id SERIAL PRIMARY KEY,user_id INTEGER,by_id INTEGER,action TEXT,minutes INTEGER,reason TEXT,created_at TEXT)`,
 `CREATE TABLE IF NOT EXISTS message_reactions(id SERIAL PRIMARY KEY,message_id INTEGER NOT NULL,user_id INTEGER NOT NULL,emoji TEXT NOT NULL,created_at TEXT,UNIQUE(message_id,user_id,emoji))`,
 `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT`,
 `CREATE TABLE IF NOT EXISTS signotes(id SERIAL PRIMARY KEY,body TEXT NOT NULL,created_at TEXT)`,
@@ -178,7 +186,7 @@ const verifySess=async(q)=>{
   if(s.payment_status!=='paid'||String(m.user_id)!==String(q.user.id))return false;
   try{return await settlePaid(q.user.id,m,'stripe:'+s.id,Math.round((+s.amount_total||0))/100)}catch(e){console.error('Verificare plată:',e);return false}
 };
-const embed=u=>{if(!u)return'';const m=String(u).match(/youtube\.com\/watch\?v=([\w-]+)|youtu\.be\/([\w-]+)/);if(m)u='https://www.youtube.com/embed/'+(m[1]||m[2]);if(!/^https?:\/\//.test(u))return'';return /\.(mp4|webm)(\?|$)/.test(u)?`<video controls controlsList='nodownload' src='${esc(u)}'></video>`:`<iframe src='${esc(u)}' allowfullscreen allow='autoplay;fullscreen;picture-in-picture'></iframe>`};
+const embed=u=>{if(!u)return'';u=String(u).trim();if(/^\/media\/\d+$/.test(u))return `<video controls playsinline preload='metadata' src='${esc(u)}'></video>`;const m=String(u).match(/youtube\.com\/watch\?v=([\w-]+)|youtu\.be\/([\w-]+)/);if(m)u='https://www.youtube.com/embed/'+(m[1]||m[2]);if(!/^https?:\/\//.test(u))return'';return /\.(mp4|webm|mov)(\?|$)/i.test(u)?`<video controls controlsList='nodownload' playsinline preload='metadata' src='${esc(u)}'></video>`:`<iframe src='${esc(u)}' allowfullscreen allow='autoplay;fullscreen;picture-in-picture'></iframe>`};
 const vids=u=>String(u||'').split(/\s+/).filter(Boolean).map(x=>`<div class='vid'>${embed(x)}</div>`).join('');
 const ui=require(path.join(ROOT,'lib','ui'));
 const priceTxt=c=>c.price>0?esc(c.price+' '+c.currency):'Preț în curând';
@@ -326,7 +334,7 @@ app.get('/curs/:slug',need,async(q,r)=>{
   const c=await getCourse(q.params.slug);if(!c)return r.sendStatus(404);
   if(!await hasCourse(q.user,c.id))return r.redirect('/cursuri/'+(c.slug||c.id));
   const ls=await qa(`SELECT * FROM lessons WHERE course_id=? ORDER BY position,id`,c.id),l=ls.find(x=>x.id==q.query.l)||ls[0];
-  r.send(page(q,c.title,ui.coursePlayer({course:c,lessons:ls,lesson:l||null,strat:stratHtml(c),video:l?vids(l.video_url):''})));
+  r.send(page(q,c.title,ui.coursePlayer({course:c,lessons:ls,lesson:l||null,strat:stratHtml(c),video:l?(vids(l.video_url)||ui.videoBox('',l.title)):''})));
 });
 app.get('/live',need,async(q,r)=>{
   const hasAny=await q1(`SELECT 1 x FROM access WHERE user_id=?`,q.user.id);
@@ -384,57 +392,61 @@ const chatRanks=u=>{
   return b;
 };
 const chatScore=u=>{const r=chatRanks(u).map(b=>b.t);return (r.includes('Admin')?8:0)+(r.includes('Semnale Platinum')?4:0)+(r.includes('Platinum')?2:0)+(r.includes('Semnale Gold')?2:0)+(r.includes('Gold')?1:0)};
+/* ── chat: taburi, dovezi, fixare, moderare directă ── */
+const CHANNELS=[{k:'general',t:'chat-general',i:'#'},{k:'dovezi',t:'dovezi',i:'▣'}];
+const chatChannel=c=>CHANNELS.find(x=>x.k===String(c||''))||CHANNELS[0];
+const mediaUrl=u=>/^\/media\/\d+$/.test(String(u||''))?String(u):'';
 app.get('/chat',need,async(q,r)=>{
-  const us=await qa(`SELECT u.id,u.name,u.email,u.role,u.sig_gold_until,u.sig_platinum_until,u.muted_until,u.avatar_url,(SELECT string_agg(c.title,'|') FROM access a JOIN courses c ON c.id=a.course_id WHERE a.user_id=u.id) titles FROM users u ORDER BY u.id`);
+  const ch=chatChannel(q.query.c),isAdmin=isAdm(q.user);
+  const us=await qa(`SELECT u.id,u.name,u.email,u.role,u.sig_gold_until,u.sig_platinum_until,u.muted_until,u.muted_reason,u.avatar_url,(SELECT string_agg(c.title,'|') FROM access a JOIN courses c ON c.id=a.course_id WHERE a.user_id=u.id) titles FROM users u ORDER BY u.id`);
   const byId={};us.forEach(u=>byId[u.id]=u);
-  const rows=(await qa(`SELECT m.id,m.body,m.created_at,m.user_id,m.parent_id FROM messages m WHERE m.deleted=0 ORDER BY m.id DESC LIMIT 200`)).reverse();
+  const rows=(await qa(`SELECT m.id,m.body,m.created_at,m.user_id,m.parent_id,m.image,m.pinned FROM messages m WHERE m.deleted=0 AND COALESCE(m.channel,'general')=? ORDER BY m.id DESC LIMIT 200`,ch.k)).reverse();
   const rids=rows.map(m=>m.id);
   const reactions=rids.length?await qa(`SELECT message_id,emoji,user_id FROM message_reactions WHERE message_id IN (${rids.map((_,i)=>'$'+(i+1)).join(',')})`,...rids):[];
   const rxByMsg={};
   reactions.forEach(x=>{rxByMsg[x.message_id]=rxByMsg[x.message_id]||{};const o=rxByMsg[x.message_id][x.emoji]=rxByMsg[x.message_id][x.emoji]||{count:0,mine:false};o.count++;if(x.user_id===q.user.id)o.mine=true;});
   const parentIds=[...new Set(rows.map(m=>m.parent_id).filter(Boolean))];
-  const parentRows=parentIds.length?await qa(`SELECT m.id,m.body,m.user_id,u.name,u.email,u.avatar_url FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.id IN (${parentIds.map((_,i)=>'$'+(i+1)).join(',')})`,...parentIds):[];
+  const parentRows=parentIds.length?await qa(`SELECT m.id,m.body,m.image,m.user_id,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.id IN (${parentIds.map((_,i)=>'$'+(i+1)).join(',')})`,...parentIds):[];
   const parentById={};parentRows.forEach(p=>parentById[p.id]=p);
+  const pin=await q1(`SELECT m.id,m.body,m.image,m.user_id,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 AND COALESCE(m.channel,'general')=? AND m.pinned=1 ORDER BY m.pinned_at DESC,m.id DESC LIMIT 1`,ch.k);
   const initials=u=>String((u.name||u.email||'C')[0]||'C').toUpperCase();
-  const avatarHtml=(u,size=40)=>{const url=u&&u.avatar_url; if(url)return `<img src="${esc(url)}" class="dc-av-img" alt="" width="${size}" height="${size}">`;const c=(u&&chatRanks(u)[0].c)||'#5865F2';return `<div class="dc-av" style="background:${c}">${esc(initials(u||{}))}</div>`;};
+  const avatarHtml=(u,size=40)=>{const url=u&&u.avatar_url;if(url)return `<img src="${esc(url)}" class="dc-av-img" alt="" width="${size}" height="${size}">`;const c=(u&&chatRanks(u)[0].c)||'#5865F2';return `<div class="dc-av" style="background:${c}">${esc(initials(u||{}))}</div>`;};
   const sorted=us.slice().sort((a,b)=>chatScore(b)-chatScore(a)||String(a.name||a.email).localeCompare(String(b.name||b.email)));
   const side=sorted.map(u=>{
-    const rl=chatRanks(u);
+    const rl=chatRanks(u),off=muted(u);
     const av=u.avatar_url?`<img src="${esc(u.avatar_url)}" class="dc-side-av" alt="">`:`<div class="dc-side-av dc-av" style="background:${rl[0].c}">${esc(initials(u))}</div>`;
-    return `<div class="dc-usr">${av}<div class="dc-un"><b style="color:${rl[0].c}">${esc(u.name||u.email||'Client')}</b><div class="dc-ub">${rl.map(b=>`<span class="bd" style="color:${b.c};border-color:${b.c}">${b.t}</span>`).join('')}</div></div></div>`;
+    const mod=isAdmin?`<button type="button" class="dc-modbtn" data-act="mod" data-uid="${u.id}" data-name="${esc(u.name||u.email||'Client')}" data-muted="${off?1:0}" title="Comenzi de moderare">⋯</button>`:'';
+    return `<div class="dc-usr${off?' muted':''}">${av}<div class="dc-un"><b style="color:${rl[0].c}">${esc(u.name||u.email||'Client')}</b><div class="dc-ub">${rl.map(b=>`<span class="bd" style="color:${b.c};border-color:${b.c}">${b.t}</span>`).join('')}${off?'<span class="bd off">Mute</span>':''}</div></div>${mod}</div>`;
   }).join('');
   const emo=chatEmojis.split(' ').map(e=>`<button type='button'>${e}</button>`).join('');
+  const pinnedHtml=pin?`<div class="dc-pin"><span class="dc-pin-i">📌</span><div class="dc-pin-t"><b>Mesaj fixat · ${esc(pin.name||pin.email||'Client')}</b><span>${esc(String(pin.body||'').slice(0,140))||(pin.image?'Dovadă foto':'')}</span></div><a class="dc-pin-g" href="#m${pin.id}" data-goto="${pin.id}">Vezi</a></div>`:'';
   let lastAuthor=null,lastTime=0;
   const bubbles=rows.map(m=>{
     const u=byId[m.user_id]||{};
     const me=m.user_id===q.user.id;
     const rk=chatRanks(u)[0];
     const t=UPT(m.created_at);
-    const grouped=lastAuthor===m.user_id && (t-lastTime)<7*60*1000;
+    const grouped=lastAuthor===m.user_id&&(t-lastTime)<7*60*1000;
     lastAuthor=m.user_id;lastTime=t;
     const parent=m.parent_id?parentById[m.parent_id]:null;
     const rx=rxByMsg[m.id]||{};
     const pills=Object.entries(rx).map(([emoji,d])=>`<button class="rx-pill ${d.mine?'mine':''}" data-msg="${m.id}" data-emoji="${esc(emoji)}">${emoji} <span>${d.count}</span></button>`).join('');
     const reactionsHtml=pills?`<div class="rx-row">${pills}</div>`:'';
-    const replyHtml=parent?`<div class="msg-reply"><span class="reply-icon">↩</span><span class="reply-name">${esc(parent.name||parent.email||'Client')}</span><span class="reply-body">${esc(String(parent.body||'').slice(0,90))}</span></div>`:'';
+    const replyHtml=parent?`<div class="msg-reply" data-goto="${parent.id}" title="Vezi mesajul"><span class="reply-icon">↩</span><span class="reply-name">${esc(parent.name||parent.email||'Client')}</span><span class="reply-body">${esc(String(parent.body||'').slice(0,90))||(parent.image?'Dovadă foto':'')}</span></div>`:'';
+    const imgHtml=m.image?`<a class="msg-img" href="${esc(m.image)}" target="_blank" rel="noopener"><img src="${esc(m.image)}" alt="Dovadă foto" loading="lazy"></a>`:'';
     const timeStr=esc(String(m.created_at||'').slice(11,16));
-    const delBtn=isAdm(q.user)?`<button type="button" class="msg-act" data-act="del" data-id="${m.id}" title="Șterge">🗑</button>`:'';
+    const acts=`<button type="button" class="msg-act" data-act="reply" data-id="${m.id}" title="Răspunde">↩</button><button type="button" class="msg-act" data-act="react" data-id="${m.id}" title="Reacție">😊</button>${isAdmin?`<button type="button" class="msg-act" data-act="pin" data-id="${m.id}" title="${m.pinned?'Anulează fixarea':'Fixează mesajul'}">${m.pinned?'📌':'📍'}</button><button type="button" class="msg-act" data-act="mod" data-uid="${m.user_id}" data-name="${esc(u.name||u.email||'Client')}" data-muted="${muted(u)?1:0}" title="Moderare">⚙</button><button type="button" class="msg-act" data-act="del" data-id="${m.id}" title="Șterge">🗑</button>`:''}`;
     if(grouped){
-      return `<div class="msg compact" data-id="${m.id}">
+      return `<div class="msg compact${me?' me':''}${m.pinned?' pinned':''}" data-id="${m.id}" id="m${m.id}">
         <div class="msg-time-hover">${timeStr}</div>
         <div class="msg-content">
-          ${replyHtml}
-          <div class="msg-body">${esc(m.body)}</div>
+          <div class="msg-box">${replyHtml}${imgHtml}${m.body?`<div class="msg-body">${esc(m.body)}</div>`:''}</div>
           ${reactionsHtml}
         </div>
-        <div class="msg-actions">
-          <button type="button" class="msg-act" data-act="reply" data-id="${m.id}" title="Răspunde">↩</button>
-          <button type="button" class="msg-act" data-act="react" data-id="${m.id}" title="Reacție">😊</button>
-          ${delBtn}
-        </div>
+        <div class="msg-actions">${acts}</div>
       </div>`;
     }
-    return `<div class="msg" data-id="${m.id}">
+    return `<div class="msg${me?' me':''}${m.pinned?' pinned':''}" data-id="${m.id}" id="m${m.id}">
       <div class="msg-av">${avatarHtml(u)}</div>
       <div class="msg-content">
         <div class="msg-head">
@@ -442,26 +454,24 @@ app.get('/chat',need,async(q,r)=>{
           <span class="bd msg-rank" style="color:${rk.c};border-color:${rk.c}">${rk.t}</span>
           <span class="msg-time">${timeStr}</span>
         </div>
-        ${replyHtml}
-        <div class="msg-body">${esc(m.body)}</div>
+        <div class="msg-box">${replyHtml}${imgHtml}${m.body?`<div class="msg-body">${esc(m.body)}</div>`:''}</div>
         ${reactionsHtml}
       </div>
-      <div class="msg-actions">
-        <button type="button" class="msg-act" data-act="reply" data-id="${m.id}" title="Răspunde">↩</button>
-        <button type="button" class="msg-act" data-act="react" data-id="${m.id}" title="Reacție">😊</button>
-        ${delBtn}
-      </div>
+      <div class="msg-actions">${acts}</div>
     </div>`;
   }).join('');
-  const list=bubbles||`<div class="dc-empty">Niciun mesaj încă. Scrie primul!</div>`;
-  r.send(page(q,'Chat',ui.chatPage({list,side,members:us.length,messages:rows.length,canWrite:!muted(q.user),emo})));
+  const empty=ch.k==='dovezi'?'Nicio dovadă încă. Încarcă primul screenshot.':'Niciun mesaj încă. Scrie primul!';
+  const list=bubbles||`<div class="dc-empty">${empty}</div>`;
+  r.send(page(q,'Chat',ui.chatPage({list,side,members:us.length,messages:rows.length,canWrite:!muted(q.user),muteUntil:q.user.muted_until||'',emo,channel:ch,channels:CHANNELS,pinned:pinnedHtml,isAdmin,meId:q.user.id})));
 });
 app.post('/chat',need,async(q,r)=>{
-  if(muted(q.user))return r.redirect('/chat');
+  const ch=chatChannel(q.body.c),back='/chat?c='+ch.k;
+  if(muted(q.user))return r.redirect(back);
   const b=String(q.body.body||'').trim().slice(0,1000);
+  const img=mediaUrl(q.body.image);
   const replyTo=+q.body.reply_to||null;
-  if(b)await ins(`INSERT INTO messages(user_id,body,created_at,parent_id) VALUES(?,?,?,?)`,q.user.id,b,ts(),replyTo||null);
-  r.redirect('/chat');
+  if(b||img)await ins(`INSERT INTO messages(user_id,body,created_at,parent_id,channel,image) VALUES(?,?,?,?,?,?)`,q.user.id,b,ts(),replyTo,ch.k,img);
+  r.redirect(back);
 });
 app.post('/chat/:id/react',need,async(q,r)=>{
   const mid=+q.params.id;
@@ -472,11 +482,71 @@ app.post('/chat/:id/react',need,async(q,r)=>{
   else await ins(`INSERT INTO message_reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)`,mid,q.user.id,emoji,ts());
   r.json({ok:true});
 });
-app.post('/chat/:id/sterge',need,adm,async(q,r)=>{
-  await run(`UPDATE messages SET deleted=1,deleted_by=? WHERE id=?`,q.user.id,q.params.id);
-  r.redirect('/chat');
+app.post('/chat/:id/pin',need,adm,async(q,r)=>{
+  const back='/chat?c='+chatChannel(q.body.c).k;
+  const m=await q1(`SELECT id,channel,pinned FROM messages WHERE id=?`,q.params.id);
+  if(m){
+    if(m.pinned)await run(`UPDATE messages SET pinned=0,pinned_at=NULL WHERE id=?`,m.id);
+    else{
+      await run(`UPDATE messages SET pinned=0,pinned_at=NULL WHERE COALESCE(channel,'general')=?`,m.channel||'general');
+      await run(`UPDATE messages SET pinned=1,pinned_at=? WHERE id=?`,ts(),m.id);
+    }
+  }
+  r.redirect(back);
 });
-
+app.post('/chat/mute/:uid',need,adm,async(q,r)=>{
+  const back='/chat?c='+chatChannel(q.body.c).k;
+  const uid=+q.params.uid,min=Math.max(0,Math.round(+q.body.minutes||0));
+  if(!uid||uid===q.user.id)return r.redirect(back);
+  const u=await q1(`SELECT id FROM users WHERE id=?`,uid);
+  if(!u)return r.redirect(back);
+  if(min>0){
+    await run(`UPDATE users SET muted_until=?,muted_reason=? WHERE id=?`,until(null,min/1440),String(q.body.reason||'').slice(0,160),uid);
+    try{await ins(`INSERT INTO mod_log(user_id,by_id,action,minutes,reason,created_at) VALUES(?,?,?,?,?,?)`,uid,q.user.id,'mute',min,String(q.body.reason||'').slice(0,160),ts())}catch(e){}
+  }else{
+    await run(`UPDATE users SET muted_until=NULL,muted_reason=NULL WHERE id=?`,uid);
+    try{await ins(`INSERT INTO mod_log(user_id,by_id,action,minutes,reason,created_at) VALUES(?,?,?,?,?,?)`,uid,q.user.id,'unmute',0,'',ts())}catch(e){}
+  }
+  r.redirect(back);
+});
+app.get('/media/:id',need,async(q,r)=>{
+  const m=await q1(`SELECT id,name,mime,size FROM media WHERE id=?`,q.params.id);
+  const size=m?+m.size||0:0;
+  if(!m||!size)return r.sendStatus(404);
+  const MAX=6*1024*1024;
+  let start=0,end=size-1,code=200;
+  const mm=/bytes=(\d*)-(\d*)/.exec(String(q.headers.range||''));
+  if(mm){
+    start=mm[1]?+mm[1]:0;end=mm[2]?Math.min(+mm[2],size-1):size-1;
+    if(start>=size||start>end)return r.status(416).set('Content-Range','bytes */'+size).end();
+    code=206;
+  }
+  if(end-start+1>MAX){end=start+MAX-1;if(code===200)code=206;}
+  const from=Math.round(start)+1,count=Math.round(end-start+1);
+  const row=await q1(`SELECT substring(data from ${from} for ${count}) d FROM media WHERE id=?`,m.id);
+  const buf=(row&&row.d)||Buffer.alloc(0);
+  const h={'Content-Type':m.mime||'application/octet-stream','Content-Length':String(buf.length),'Accept-Ranges':'bytes','Cache-Control':'private,max-age=86400'};
+  if(code===206)h['Content-Range']='bytes '+start+'-'+(start+buf.length-1)+'/'+size;
+  r.status(code).set(h).send(buf);
+});
+app.post('/upload',need,express.raw({type:'*/*',limit:'6mb'}),async(q,r)=>{
+  const body=Buffer.isBuffer(q.body)?q.body:Buffer.alloc(0);
+  const mime=String(q.query.mime||'application/octet-stream').toLowerCase().slice(0,80);
+  if(!body.length)return r.status(400).json({err:'Fișier gol'});
+  const clean=mime.replace(/[^a-z0-9.+-]/g,'')||'application/octet-stream';
+  if(!/^image\//.test(mime)&&!/^video\//.test(mime))return r.status(400).json({err:'Sunt permise doar poze și video'});
+  if(/^video\//.test(mime)&&!isAdm(q.user))return r.status(403).json({err:'Doar adminul încarcă video'});
+  let id=+q.query.id||0;
+  if(id){
+    const cur=await q1(`SELECT size FROM media WHERE id=?`,id);
+    if(!cur)return r.status(404).json({err:'Fișierul nu există'});
+    if((+cur.size||0)+body.length>400*1024*1024)return r.status(413).json({err:'Fișierul e prea mare (max 400 MB)'});
+  }else{
+    id=await ins(`INSERT INTO media(name,mime,size,created_at) VALUES(?,?,?,?)`,String(q.query.name||'file').slice(0,120),clean,0,ts());
+  }
+  await run(`UPDATE media SET data=COALESCE(data,'')||?,size=COALESCE(size,0)+? WHERE id=?`,body,body.length,id);
+  r.json({id,size:body.length});
+});
 app.post('/admin/chat/:id/sterge',adm,async(q,r)=>{await run(`UPDATE messages SET deleted=1,deleted_by=? WHERE id=?`,q.user.id,q.params.id);r.redirect('/admin/chat')});
 app.get('/tickete',need,async(q,r)=>{
   const ts1=await qa(`SELECT * FROM tickets WHERE user_id=? ORDER BY id DESC`,q.user.id);
