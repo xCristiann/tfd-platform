@@ -509,6 +509,9 @@ app.post('/chat/mute/:uid',need,adm,async(q,r)=>{
   }
   r.redirect(back);
 });
+const mtOk=m=>/^(image|video)\/[a-z0-9.+-]+$/i.test(String(m||''));
+const mimeOfName=f=>{const s=String(f||'');return /\.(mp4|m4v)$/i.test(s)?'video/mp4':/\.webm$/i.test(s)?'video/webm':/\.mov$/i.test(s)?'video/quicktime':/\.jpe?g$/i.test(s)?'image/jpeg':/\.png$/i.test(s)?'image/png':/\.gif$/i.test(s)?'image/gif':/\.webp$/i.test(s)?'image/webp':''};
+const sniffMime=b=>{if(!b||b.length<12)return '';const s=b.slice(0,12).toString('latin1');if(s.slice(4,8)==='ftyp')return 'video/mp4';if(b[0]===0x1a&&b[1]===0x45&&b[2]===0xdf&&b[3]===0xa3)return 'video/webm';if(b[0]===0xff&&b[1]===0xd8)return 'image/jpeg';if(b[0]===0x89&&s.slice(1,4)==='PNG')return 'image/png';if(s.slice(0,3)==='GIF')return 'image/gif';if(s.slice(0,4)==='RIFF'&&s.slice(8,12)==='WEBP')return 'image/webp';return ''};
 app.get('/media/:id',need,async(q,r)=>{
   const m=await q1(`SELECT id,name,mime,size FROM media WHERE id=?`,q.params.id);
   const size=m?+m.size||0:0;
@@ -525,7 +528,7 @@ app.get('/media/:id',need,async(q,r)=>{
   const from=Math.round(start)+1,count=Math.round(end-start+1);
   const row=await q1(`SELECT substring(data from ${from} for ${count}) d FROM media WHERE id=?`,m.id);
   const buf=(row&&row.d)||Buffer.alloc(0);
-  const h={'Content-Type':m.mime||'application/octet-stream','Content-Length':String(buf.length),'Accept-Ranges':'bytes','Cache-Control':'private,max-age=86400'};
+  const h={'Content-Type':mtOk(m.mime)?m.mime:(mimeOfName(m.name)||'application/octet-stream'),'Content-Length':String(buf.length),'Accept-Ranges':'bytes','Cache-Control':'private,max-age=86400'};
   if(code===206)h['Content-Range']='bytes '+start+'-'+(start+buf.length-1)+'/'+size;
   r.status(code).set(h).send(buf);
 });
@@ -534,20 +537,22 @@ app.post('/upload',need,express.raw({type:'*/*',limit:'6mb'}),async(q,r)=>{
   if(!body.length)return r.status(400).json({err:'Fișier gol'});
   const want=String(q.query.mime||'').toLowerCase().slice(0,80);
   const rawName=String(q.query.name||'file').slice(0,120);
-  const byExt=/\.(mp4|m4v)$/i.test(rawName)?'video/mp4':/\.webm$/i.test(rawName)?'video/webm':/\.mov$/i.test(rawName)?'video/quicktime':/\.jpe?g$/i.test(rawName)?'image/jpeg':/\.png$/i.test(rawName)?'image/png':/\.gif$/i.test(rawName)?'image/gif':/\.webp$/i.test(rawName)?'image/webp':'';
+  const byExt=mimeOfName(rawName);
   let id=+q.query.id||0,rec=null;
   if(id){
     rec=await q1(`SELECT mime,size FROM media WHERE id=?`,id);
     if(!rec)return r.status(404).json({err:'Fișierul nu există'});
     if((+rec.size||0)+body.length>400*1024*1024)return r.status(413).json({err:'Fișierul e prea mare (max 400 MB)'});
   }
-  let mime=String((rec&&rec.mime)||want||'').toLowerCase();
-  if(!mime||mime==='application/octet-stream')mime=byExt;
-  if(!/^image\//.test(mime)&&!/^video\//.test(mime))return r.status(400).json({err:'Sunt permise doar poze și video'});
+  let mime=String((rec&&rec.mime)||'').toLowerCase();
+  if(!mtOk(mime))mime=want;
+  if(!mtOk(mime))mime=byExt||sniffMime(body);
+  if(!mtOk(mime))return r.status(400).json({err:'Sunt permise doar poze și video (tip primit: '+(mime||'necunoscut')+')'});
   if(/^video\//.test(mime)&&!isAdm(q.user))return r.status(403).json({err:'Doar adminul încarcă video'});
   if(!id){
-    const clean=mime.replace(/[^a-z0-9.+-]/g,'')||'application/octet-stream';
-    id=await ins(`INSERT INTO media(name,mime,size,created_at) VALUES(?,?,?,?)`,rawName,clean,0,ts());
+    id=await ins(`INSERT INTO media(name,mime,size,created_at) VALUES(?,?,?,?)`,rawName,mime,0,ts());
+  }else if(rec&&String(rec.mime||'')!==mime){
+    await run(`UPDATE media SET mime=? WHERE id=?`,mime,id);
   }
   await run(`UPDATE media SET data=COALESCE(data,'')||?,size=COALESCE(size,0)+? WHERE id=?`,body,body.length,id);
   r.json({id,size:body.length});
