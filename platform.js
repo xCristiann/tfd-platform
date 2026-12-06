@@ -57,6 +57,7 @@ const DDL=[
 `ALTER TABLE courses ADD COLUMN IF NOT EXISTS slug TEXT`,
 `ALTER TABLE courses ADD COLUMN IF NOT EXISTS video_url TEXT DEFAULT ''`,
 `ALTER TABLE courses ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0`,
+`ALTER TABLE courses ADD COLUMN IF NOT EXISTS coming_soon INTEGER`,
 `ALTER TABLE payments ADD COLUMN IF NOT EXISTS kind TEXT`,
 `ALTER TABLE payments ADD COLUMN IF NOT EXISTS note TEXT`,
 `ALTER TABLE payments ADD COLUMN IF NOT EXISTS coupon TEXT`,
@@ -100,6 +101,17 @@ async function migrate(){
   await run(`UPDATE courses SET video_url=(SELECT l.video_url FROM lessons l WHERE l.course_id=courses.id AND l.video_url IS NOT NULL AND l.video_url<>'' ORDER BY l.position,l.id LIMIT 1) WHERE (video_url IS NULL OR video_url='') AND EXISTS(SELECT 1 FROM lessons l2 WHERE l2.course_id=courses.id AND l2.video_url IS NOT NULL AND l2.video_url<>'')`);
   for(const [a,b] of [['Curs DowJones Gold','Curs Dow Jones Gold'],['Curs DowJones Platinum','Curs Dow Jones Platinum']])await run(`UPDATE courses SET title=? WHERE title=?`,b,a);
   for(const c of await qa(`SELECT id,title FROM courses WHERE slug IS NULL OR slug=''`))await run(`UPDATE courses SET slug=? WHERE id=?`,slugify(c.title),c.id);
+  // canalul "dovezi" devine "profituri"
+  await run(`UPDATE messages SET channel='profituri' WHERE channel='dovezi'`);
+  // moderarea se mută pe chei separate pentru fiecare chat (generalul vechi era comun cu dovezi)
+  for(const f of ['off','slow']){
+    const og=await getS('chat_'+f),ng=await getS('chat_'+f+'_general');
+    if(og!==''&&ng==='')await setS('chat_'+f+'_general',og);
+    const od=await getS('chat_'+f+'_dovezi'),np=await getS('chat_'+f+'_profituri');
+    if(od!==''&&np==='')await setS('chat_'+f+'_profituri',od);
+  }
+  // cursul de Bitcoin e marcat automat "În curând" o singură dată; apoi rămâne cum îl setezi din admin
+  await run(`UPDATE courses SET coming_soon=1 WHERE coming_soon IS NULL AND (lower(COALESCE(title,'')||' '||COALESCE(slug,'')) LIKE '%bitcoin%')`);
   for(const [k,v] of SEEDS)await run(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT DO NOTHING`,k,v);
   // o singură dată: acordă luna de semnale și celor care au primit manual un curs Gold/Platinum
   if(await getS('sig_manual_grant_v1')!=='1'){
@@ -117,8 +129,14 @@ let PR=null;
 const prep=()=>PR||(PR=(async()=>{await db.ensure();await migrate();})().catch(e=>{PR=null;console.error('Migrare:',e);throw e}));
 app.use(async(q,r,n)=>{try{await prep();n()}catch(e){n(e)}});
 // cookie de sesiune: fără maxAge, deci browserul îl șterge la închiderea tabului/browserului
-const tfdSes=d=>session({name:'tfd_sess',keys:SECRETS,httpOnly:true,sameSite:'lax',secure:!!d,path:'/',domain:d});
+const tfdSes=d=>session({name:'tfd_sess2',keys:SECRETS,httpOnly:true,sameSite:'lax',secure:!!d,path:'/',domain:d});
 const SES_LOCAL=tfdSes(undefined),SES_MAIN=tfdSes('.thefundeddiaries.com');
+// marcaj de tab: fără maxAge, dispare când închizi pagina; dacă lipsește, sesiunea veche e închisă
+const tabCookie=(q,r)=>{
+  const h=String(q.headers['x-forwarded-host']||q.headers.host||'').toLowerCase();
+  const d=/(^|\.)thefundeddiaries\.com$/.test(h)?'.thefundeddiaries.com':undefined;
+  r.cookie('tfd_tab','1',{httpOnly:false,sameSite:'lax',secure:!!(q.secure||String(q.headers['x-forwarded-proto']||'').toLowerCase()==='https'),path:'/',domain:d});
+};
 app.use((q,r,n)=>{const h=String(q.headers['x-forwarded-host']||q.headers.host||'').toLowerCase();return /(^|\.)thefundeddiaries\.com$/.test(h)?SES_MAIN(q,r,n):SES_LOCAL(q,r,n)});
 app.use(async(q,r,n)=>{q.user=q.session.uid?await q1(`SELECT * FROM users WHERE id=?`,q.session.uid):null;if(q.user&&q.user.blocked){q.session=null;q.user=null}n()});
 const isAdm=u=>!!(u&&u.role==='admin');
@@ -284,7 +302,7 @@ app.post('/register',async(q,r)=>{
   if(p!==String(q.body.pass2||''))return r.redirect('/register?e='+encodeURIComponent('Parolele nu coincid. Scrie aceeași parolă de două ori.'));
   if(await q1(`SELECT 1 x FROM users WHERE email=?`,e))return r.redirect('/register?e='+encodeURIComponent('Email deja folosit'));
   const id=await ins(`INSERT INTO users(email,name,surname,street,city,country,terms_at,pass) VALUES(?,?,?,?,?,?,?,?)`,e,(n+' '+sn).slice(0,80),sn,st,cy,co,ts(),bcrypt.hashSync(p,10));
-  q.session.uid=id;r.redirect('/cont');
+  q.session.uid=id;tabCookie(q,r);r.redirect('/cont');
 });
 app.get('/login',async(q,r)=>r.send(page(q,'Autentificare',ui.loginPage({error:q.query.e?'Date greșite sau cont blocat':''}))));
 app.post('/login',async(q,r)=>{
@@ -293,6 +311,7 @@ app.post('/login',async(q,r)=>{
   const u=await q1(`SELECT * FROM users WHERE email=?`,String(q.body.email||'').trim().toLowerCase());
   if(!u||u.blocked||!bcrypt.compareSync(String(q.body.pass||''),u.pass)){a.n++;att.set(k,a);return r.redirect('/login?e=1')}
   q.session.uid=u.id;
+  tabCookie(q,r);
   await run(`UPDATE users SET last_login=?,last_ip=?,login_count=login_count+1 WHERE id=?`,ts(),q.ip,u.id);
   await run(`INSERT INTO login_log(user_id,ip,ua) VALUES(?,?,?)`,u.id,q.ip,(q.get('user-agent')||'').slice(0,200));
   r.redirect(isAdm(u)?'/admin':'/cont');
@@ -301,7 +320,9 @@ app.get('/logout',async(q,r)=>{
   const h=String(q.headers['x-forwarded-host']||q.headers.host||'').toLowerCase();
   const d=/(^|\.)thefundeddiaries\.com$/.test(h)?'.thefundeddiaries.com':undefined;
   q.session=null;
+  r.clearCookie('tfd_sess2',{path:'/',domain:d});
   r.clearCookie('tfd_sess',{path:'/',domain:d});
+  r.clearCookie('tfd_tab',{path:'/',domain:d});
   r.redirect('/');
 });
 app.get('/',async(q,r)=>{
@@ -334,6 +355,8 @@ app.get('/cursuri/:slug',async(q,r)=>{
   if(own){
     buy=`<a class='btn primary full' href='/curs/${esc(c.slug||c.id)}'>Deschide cursul</a>`;
     if(admin&&c.price>0)buy+=`<p class='mut' style='margin-top:16px;font-size:12.5px'>Previzualizare admin — așa vede un client pagina de cumpărare:</p>`+ui.buyBox({action:'/cumpara/'+c.id,preview:courseUrl(c),price:c.price,currency:c.currency,cp:cv.cp,err:cv.err,label2:'Previzualizare',label:'Cumpără cursul',plan:coursePlanKey(c)});
+  }else if(c.coming_soon){
+    buy=`<div class='card' style='padding:24px'><span class='soon-tag'><i></i>În curând</span><h3 style='font-size:19px;margin-top:12px'>Cursul se deschide în curând</h3><p class='mut' style='margin-top:8px;font-size:13.5px'>Lucrăm la material. Când îl deschidem, îl găsești aici, cu acces pe viață — iar la fiecare curs primești inclus o lună de semnale.</p><a class='btn ghost full' href='/chat' style='margin-top:16px'>Întreabă în chat</a><a class='btn ghost full' href='/cursuri' style='margin-top:8px'>Vezi celelalte cursuri</a></div>`;
   }else if(c.price>0){
     buy=ui.buyBox({action:'/cumpara/'+c.id,preview:courseUrl(c),price:c.price,currency:c.currency,cp:cv.cp,err:cv.err,label:'Cumpără cursul',plan:coursePlanKey(c)});
   }else{
@@ -343,12 +366,13 @@ app.get('/cursuri/:slug',async(q,r)=>{
 });
 app.post('/acces-gratuit/:id',need,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
-  if(c.price>0)return r.redirect(courseUrl(c));
+  if(c.price>0||c.coming_soon)return r.redirect(courseUrl(c));
   await run(`INSERT INTO access(user_id,course_id,source) VALUES(?,?,?) ON CONFLICT DO NOTHING`,q.user.id,c.id,'gratuit');
   r.redirect('/curs/'+(c.slug||c.id));
 });
 app.post('/cumpara/:id',need,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
+  if(c.coming_soon)return r.redirect(courseUrl(c));
   if(!(c.price>0))return r.redirect(courseUrl(c));
   const cq=String((q.body||{}).coupon||'');
   const cv=await couponFor(cq,'curs');
@@ -449,12 +473,12 @@ const chatRanks=u=>{
 };
 const chatScore=u=>{const r=chatRanks(u).map(b=>b.t);return (r.includes('Admin')?8:0)+(r.includes('Semnale Platinum')?4:0)+(r.includes('Platinum')?2:0)+(r.includes('Semnale Gold')?2:0)+(r.includes('Gold')?1:0)};
 /* ── chat: taburi, dovezi, fixare, moderare directă ── */
-const CHANNELS=[{k:'general',t:'chat-general',i:'#'},{k:'dovezi',t:'dovezi',i:'▣'}];
+const CHANNELS=[{k:'general',t:'chat-general',i:'#'},{k:'profituri',t:'profituri',i:'▣'}];
 const SIG_CHANNELS=[{k:'sig-gold',t:'Dow Jones Gold',i:'◆'},{k:'sig-platinum',t:'Dow Jones Platinum',i:'◆'}];
-const chatChannel=c=>[...CHANNELS,...SIG_CHANNELS].find(x=>x.k===String(c||''))||CHANNELS[0];
+const chatChannel=c=>{const k=String(c||'')==='dovezi'?'profituri':String(c||'');return [...CHANNELS,...SIG_CHANNELS].find(x=>x.k===k)||CHANNELS[0]};
 const isSigChannel=k=>/^sig-(gold|platinum)$/.test(String(k||''));
-/* setările de moderare se salvează pe canal: chat general/dovezi împart cheile vechi, fiecare chat de semnale are ale lui */
-const chatCfgKey=(k,f)=>'chat_'+f+(isSigChannel(k)?'_'+k:'');
+/* fiecare chat are setările lui de moderare: general, profituri, Gold, Platinum */
+const chatCfgKey=(k,f)=>'chat_'+f+'_'+(k||'general');
 const chatCfg=async k=>({off:await getS(chatCfgKey(k,'off'))==='1',slow:Math.max(0,+await getS(chatCfgKey(k,'slow'))||0)});
 const saveChatCfg=async(q,ch)=>{
   await setS(chatCfgKey(ch.k,'off'),q.body.chat_off?'1':'0');
@@ -527,7 +551,7 @@ const chatData=async(q,ch)=>{
       <div class="msg-actions">${acts}</div>
     </div>`;
   }).join('');
-  const empty=isSig?'Nicio actualizare încă.':ch.k==='dovezi'?'Nicio dovadă încă. Încarcă primul screenshot.':'Niciun mesaj încă. Scrie primul!';
+  const empty=isSig?'Nicio actualizare încă.':ch.k==='profituri'?'Niciun rezultat încă. Încarcă primul screenshot.':'Niciun mesaj încă. Scrie primul!';
   const list=bubbles||`<div class="dc-empty">${empty}</div>`;
   return {list,hash:h32(list),side,pinned:pinnedHtml,emo,members:us.length,count:rows.length,canWrite:!muted(q.user)&&(!isSig||isAdmin),channel:ch.k};
 };
@@ -729,7 +753,7 @@ app.post('/tickete/:id/inchide',need,async(q,r)=>{
   await run(`UPDATE tickets SET status='inchis',updated_at=? WHERE id=?`,ts(),t.id);
   r.redirect((isAdm(q.user)?'/admin/tickete/':'/tickete/')+t.id);
 });
-const cfields=q=>[String(q.body.title||'').trim(),String(q.body.subtitle||''),slugify(q.body.slug||q.body.title||''),+q.body.price||0,String(q.body.currency||'EUR'),String(q.body.cover_url||''),String(q.body.video_url||''),String(q.body.long_description||''),+q.body.sort_order||0,q.body.published?1:0];
+const cfields=q=>[String(q.body.title||'').trim(),String(q.body.subtitle||''),slugify(q.body.slug||q.body.title||''),+q.body.price||0,String(q.body.currency||'EUR'),String(q.body.cover_url||''),String(q.body.video_url||''),String(q.body.long_description||''),+q.body.sort_order||0,q.body.published?1:0,q.body.coming_soon?1:0];
 const courseForm=(c,action)=>`<form method=post class='f' style='max-width:760px' action='${action}'><label>Titlu<input name='title' value='${esc(c.title||'')}' required></label><label>Subtitlu<input name='subtitle' value='${esc(c.subtitle||'')}'></label><label>Slug (link)<input name='slug' value='${esc(c.slug||'')}' placeholder='ex: curs-sistem-bitcoin'></label><label>Preț<input name='price' type='number' step='0.01' min='0' value='${esc(c.price||0)}'></label><label>Monedă<input name='currency' value='${esc(c.currency||'EUR')}'></label><label>Copertă (link imagine)<input name='cover_url' value='${esc(c.cover_url||'')}'></label><label>Video prezentare (YouTube sau mp4)<input name='video_url' value='${esc(c.video_url||'')}'></label><label>Descriere lungă<textarea name='long_description' class='big'>${esc(c.long_description||c.description||'')}</textarea></label><label>Ordine<input name='sort_order' type='number' value='${esc(c.sort_order||0)}'></label><label><input type='checkbox' name='published' ${c.published?'checked':''}> Publicat pe site</label><button>Salvează</button></form>`;
 app.get('/admin',need,adm,async(q,r)=>{
   const [c1,c2,c3,c4,c5]=await Promise.all([
@@ -767,14 +791,14 @@ app.get('/admin/curs/nou',need,adm,async(q,r)=>{
   r.send(page(q,'Curs nou',ui.adminCourseEdit({course:{published:1},action:'/admin/curs/nou'})));
 });
 app.post('/admin/curs/nou',need,adm,async(q,r)=>{const f=cfields(q);if(!f[0])return r.redirect('/admin/curs/nou');
-  const id=await ins(`INSERT INTO courses(title,subtitle,slug,price,currency,cover_url,video_url,long_description,sort_order,published,description) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,f[0],...f.slice(1),'Curs video și text The Funded Diaries');
+  const id=await ins(`INSERT INTO courses(title,subtitle,slug,price,currency,cover_url,video_url,long_description,sort_order,published,coming_soon,description) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,f[0],...f.slice(1),'Curs video și text The Funded Diaries');
   r.redirect('/admin/curs/'+id)});
 app.get('/admin/curs/:id',need,adm,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
   r.send(page(q,'Editează curs',ui.adminCourseEdit({course:c})));
 });
 app.post('/admin/curs/:id',need,adm,async(q,r)=>{const f=cfields(q);if(!f[0])return r.redirect('/admin/curs/'+q.params.id);
-  await run(`UPDATE courses SET title=?,subtitle=?,slug=?,price=?,currency=?,cover_url=?,video_url=?,long_description=?,sort_order=?,published=? WHERE id=?`,...f,q.params.id);
+  await run(`UPDATE courses SET title=?,subtitle=?,slug=?,price=?,currency=?,cover_url=?,video_url=?,long_description=?,sort_order=?,published=?,coming_soon=? WHERE id=?`,...f,q.params.id);
   r.redirect('/admin/curs/'+q.params.id)});
 app.post('/admin/curs/:id/sterge',need,adm,async(q,r)=>{
   const c=await q1(`SELECT id FROM courses WHERE id=?`,q.params.id);
@@ -833,9 +857,10 @@ app.post('/admin/client/:id/sterge',need,adm,async(q,r)=>{if(q.params.id!=q.user
   for(const t of ['access','login_log','messages','tickets'])try{await run(`DELETE FROM ${t} WHERE user_id=?`,q.params.id)}catch(e){}
   await run(`DELETE FROM users WHERE id=?`,q.params.id)}r.redirect('/admin/clienti')});
 app.get('/admin/chat',need,adm,async(q,r)=>{
-  const ms=await qa(`SELECT m.*,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 AND COALESCE(m.channel,'general') IN ('general','dovezi') ORDER BY m.id DESC LIMIT 300`);
-  const cfg=await chatCfg('general');
-  r.send(page(q,'Admin chat',ui.adminChat({rows:ms,q:q.query.q||'',off:cfg.off,slow:cfg.slow})));
+  const ms=await qa(`SELECT m.*,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 AND COALESCE(m.channel,'general') IN ('general','profituri') ORDER BY m.id DESC LIMIT 300`);
+  const chats=[];
+  for(const ch of [...CHANNELS,...SIG_CHANNELS]){const cfg=await chatCfg(ch.k);chats.push({k:ch.k,t:ch.t,off:cfg.off,slow:cfg.slow});}
+  r.send(page(q,'Admin chat',ui.adminChat({rows:ms,q:q.query.q||'',chats})));
 });
 app.post('/chat/setari',need,adm,async(q,r)=>{
   const ch=chatChannel(q.body.c);
