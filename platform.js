@@ -101,6 +101,13 @@ async function migrate(){
   for(const [a,b] of [['Curs DowJones Gold','Curs Dow Jones Gold'],['Curs DowJones Platinum','Curs Dow Jones Platinum']])await run(`UPDATE courses SET title=? WHERE title=?`,b,a);
   for(const c of await qa(`SELECT id,title FROM courses WHERE slug IS NULL OR slug=''`))await run(`UPDATE courses SET slug=? WHERE id=?`,slugify(c.title),c.id);
   for(const [k,v] of SEEDS)await run(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT DO NOTHING`,k,v);
+  // o singură dată: acordă luna de semnale și celor care au primit manual un curs Gold/Platinum
+  if(await getS('sig_manual_grant_v1')!=='1'){
+    const rows=await qa(`SELECT a.user_id,c.id cid,c.slug,c.title FROM access a JOIN courses c ON c.id=a.course_id WHERE a.source='manual'`);
+    const done=new Set();
+    for(const row of rows){const p=coursePlanKey(row);if(!p)continue;const k=row.user_id+':'+p;if(done.has(k))continue;done.add(k);await grantSigOnce(row.user_id,row);}
+    await setS('sig_manual_grant_v1','1');
+  }
   await run(`UPDATE settings SET value=? WHERE key='sig_intro' AND value=?`,'Semnale pe Dow Jones Gold și Dow Jones Platinum, la ora 16:00, respectiv 13:10, ora României. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.','Semnalele se trimit în timp real pe indicele american Dow Jones, acestea includ entry price, TP și SL.');
   await run(`UPDATE settings SET value=? WHERE key='sig_intro' AND value=?`,'Semnale pe Dow Jones Gold și Dow Jones Platinum, la ora 16:00, respectiv 13:10, ora României. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.','Semnalele se trimit în timp real, pe Dow Jones Gold și Dow Jones Platinum. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.');
   await run(`UPDATE settings SET value=? WHERE key='sig_gold_desc' AND value=?`,'Semnale Dow Jones Gold, de la ora 16:00, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. După activare primești încă un ordin stop, pe care îl plasezi din nou.','Semnale pe Dow Jones Gold: intrare, stop loss și ținte, la fiecare tranzacție.');
@@ -168,6 +175,14 @@ const grantSigForCourse=async(uid,c)=>{
   const f='sig_'+p+'_until';
   await run(`UPDATE users SET ${f}=? WHERE id=?`,until(u[f],30),+uid);
   return true;
+};
+// acordarea manuală a unui curs dă o lună de semnale doar dacă planul nu e deja activ
+const grantSigOnce=async(uid,c)=>{
+  const p=coursePlanKey(c);
+  if(!p||!uid)return false;
+  const u=await q1(`SELECT sig_${p}_until v FROM users WHERE id=?`,+uid);
+  if(u&&UPT(u.v)>Date.now())return false;
+  return grantSigForCourse(uid,c);
 };
 const stripeSession=async id=>{
   const k=stripeKey();if(!k||!id)return null;
@@ -556,6 +571,13 @@ app.post('/chat/:id/sterge',need,async(q,r)=>{
   if(isXhr(q))return r.json(await chatData(q,chatChannel(q.body&&q.body.c)));
   r.redirect(back);
 });
+app.post('/chat/reset',need,adm,async(q,r)=>{
+  const ch=chatChannel(q.body&&q.body.c);
+  await run(`DELETE FROM message_reactions WHERE message_id IN (SELECT id FROM messages WHERE COALESCE(channel,'general')=?)`,ch.k);
+  await run(`UPDATE messages SET deleted=1,deleted_by=?,pinned=0,pinned_at=NULL WHERE COALESCE(channel,'general')=?`,q.user.id,ch.k);
+  if(isXhr(q))return r.json(await chatData(q,ch));
+  r.redirect(q.body.back==='/admin/chat'?'/admin/chat':chatBack(ch));
+});
 app.post('/chat/:id/react',need,async(q,r)=>{
   const mid=+q.params.id;
   const emoji=String(q.body.emoji||'').trim().slice(0,8);
@@ -784,7 +806,13 @@ app.get('/admin/client/:id',need,adm,async(q,r)=>{
   const tk=await qa(`SELECT id,subject,status,updated_at FROM tickets WHERE user_id=? ORDER BY id DESC`,u.id);
   r.send(page(q,u.email,ui.adminClient({u,accesses:ac,courses:all,logins:lg,tickets:tk,plans:PLANS,goldDays:await getS('sig_gold_days'),platDays:await getS('sig_platinum_days')})));
 });
-app.post('/admin/client/:id/acorda',need,adm,async(q,r)=>{await run(`INSERT INTO access(user_id,course_id,source) VALUES(?,?,?) ON CONFLICT DO NOTHING`,q.params.id,q.body.course_id,'manual');r.redirect('/admin/client/'+q.params.id)});
+app.post('/admin/client/:id/acorda',need,adm,async(q,r)=>{
+  const c=await q1(`SELECT * FROM courses WHERE id=?`,q.body.course_id);
+  await run(`INSERT INTO access(user_id,course_id,source) VALUES(?,?,?) ON CONFLICT DO NOTHING`,q.params.id,q.body.course_id,'manual');
+  // cursul Gold/Platinum include o lună de semnale și la acordarea manuală
+  if(c)await grantSigOnce(q.params.id,c);
+  r.redirect('/admin/client/'+q.params.id)
+});
 app.post('/admin/client/:id/revoca/:c',need,adm,async(q,r)=>{await run(`DELETE FROM access WHERE user_id=? AND course_id=?`,q.params.id,q.params.c);r.redirect('/admin/client/'+q.params.id)});
 app.post('/admin/client/:id/semnal',need,adm,async(q,r)=>{
   const P=PLANS.find(x=>x.k===String(q.body.plan));if(!P)return r.redirect('/admin/client/'+q.params.id);
@@ -806,7 +834,8 @@ app.post('/admin/client/:id/sterge',need,adm,async(q,r)=>{if(q.params.id!=q.user
   await run(`DELETE FROM users WHERE id=?`,q.params.id)}r.redirect('/admin/clienti')});
 app.get('/admin/chat',need,adm,async(q,r)=>{
   const ms=await qa(`SELECT m.*,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 AND COALESCE(m.channel,'general') IN ('general','dovezi') ORDER BY m.id DESC LIMIT 300`);
-  r.send(page(q,'Admin chat',ui.adminChat({rows:ms,q:q.query.q||'',off:await getS('chat_off')==='1',slow:await getS('chat_slow')||'0'})));
+  const cfg=await chatCfg('general');
+  r.send(page(q,'Admin chat',ui.adminChat({rows:ms,q:q.query.q||'',off:cfg.off,slow:cfg.slow})));
 });
 app.post('/chat/setari',need,adm,async(q,r)=>{
   const ch=chatChannel(q.body.c);

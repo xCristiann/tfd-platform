@@ -832,3 +832,26 @@ main > .sub a:hover{color:var(--text);border-color:var(--line2);background:rgba(
 .up-bar{height:6px;border-radius:99px;background:rgba(255,255,255,.07);margin-top:12px;overflow:hidden}
 .up-bar i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#FFD9C6,#FF6B6B);transition:width .25s var(--ease)}
 .up-note{font-size:11.5px;color:var(--dim);margin-top:8px;word-break:break-all}
+
+/* ── transparență: marketing recurent ─────────────── */
+.proof-blk{padding-top:0}
+.proof-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.proof{position:relative;border-radius:var(--r);padding:26px;background:linear-gradient(178deg,rgba(255,255,255,.038),rgba(255,255,255,.012));border:1px solid var(--line);overflow:hidden;transition:.3s var(--ease)}
+.proof:hover{border-color:var(--line2);transform:translateY(-3px)}
+.proof .k{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:#FFC6A8;text-transform:uppercase;display:block;margin-bottom:18px}
+.proof h3{font-size:18px;font-weight:600;letter-spacing:-.03em;margin-bottom:8px}
+.proof p{color:var(--muted);font-size:14px;line-height:1.6}
+.proof-l{display:inline-block;margin-top:16px;color:#FFC6A8;font-size:12.5px;text-decoration:none;border-bottom:1px solid rgba(255,198,168,.3);padding-bottom:2px}
+.proof-l:hover{color:#FFD9C4;border-color:#FFD9C4}
+.proof-strip{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:14px auto 0;width:min(1240px,calc(100% - 48px));padding:10px 16px;border:1px solid rgba(255,120,100,.2);border-radius:12px;background:rgba(255,120,100,.05);font-size:12.5px;color:var(--muted);position:relative;z-index:2}
+.proof-strip b{color:#FFC6A8;font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase}
+.proof-strip span{flex:1;min-width:200px}
+.proof-strip a{color:#FFC6A8;text-decoration:none;font-size:12px;white-space:nowrap}
+.proof-strip a:hover{color:#FFD9C4}
+.f-proof{margin-top:16px;font-size:12.5px;color:var(--muted);padding-top:16px;border-top:1px solid var(--line)}
+.f-proof a{color:#FFC6A8;text-decoration:none}
+.dc-adm-reset{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:0 14px 14px;font-size:12px;color:var(--dim)}
+.dc-adm-reset span{flex:1;min-width:180px}
+@media(max-width:1000px){.proof-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:900px){.proof-strip{width:calc(100% - 20px)}}
+@media(max-width:560px){.proof-grid{grid-template-columns:1fr}.dc-adm-reset .btn{width:100%}}
