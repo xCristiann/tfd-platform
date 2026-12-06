@@ -86,7 +86,7 @@ const DDL=[
 `ALTER TABLE messages ENABLE ROW LEVEL SECURITY`,
 `ALTER TABLE tickets ENABLE ROW LEVEL SECURITY`,
 `ALTER TABLE ticket_msgs ENABLE ROW LEVEL SECURITY`];
-const SEEDS=[['sig_enabled','1'],['sig_intro','Semnale pe Dow Jones Gold și Dow Jones Platinum, la ora 16:00, respectiv 13:10, ora României. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.'],['sig_gold_title','Dow Jones Gold'],['sig_gold_price','49'],['sig_gold_days','30'],['sig_gold_desc','Semnale Dow Jones Gold, de la ora 16:00, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. După activare primești încă un ordin stop, pe care îl plasezi din nou.'],['sig_platinum_title','Dow Jones Platinum'],['sig_platinum_price','99'],['sig_platinum_days','30'],['sig_platinum_desc','Semnale Dow Jones Platinum, de la ora 13:10, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. Ordinul neactivat se plasează din nou, cu un lot de 7 ori mai mare decât lotul ordinului activat.'],['chat_off','0'],['chat_slow','0']];
+const SEEDS=[['sig_enabled','1'],['sig_intro','Semnale pe Dow Jones Gold și Dow Jones Platinum, la ora 16:00, respectiv 13:10, ora României. Fiecare semnal are perechea, direcția, intrarea, stop loss-ul și țintele. Le vezi în cont imediat ce le publicăm.'],['sig_gold_title','Dow Jones Gold'],['sig_gold_price','49'],['sig_gold_days','30'],['sig_gold_desc','Semnale Dow Jones Gold, de la ora 16:00, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. După activare primești încă un ordin stop, pe care îl plasezi din nou.'],['sig_platinum_title','Dow Jones Platinum'],['sig_platinum_price','99'],['sig_platinum_days','30'],['sig_platinum_desc','Semnale Dow Jones Platinum, de la ora 13:10, ora României: Buy Stop și Sell Stop, iar când unul se activează, celălalt se șterge. Ordinul neactivat se plasează din nou, cu un lot de 7 ori mai mare decât lotul ordinului activat.'],['chat_off','0'],['chat_slow','0'],['promo_on','1'],['promo_kicker','Lansare'],['promo_text','50% reducere la lansare. Folosește codul:'],['promo_code','TFD50'],['promo_link','/cursuri'],['promo_link_label','Vezi cursurile']];
 async function migrate(){
   for(const s of DDL)await run(s);
   // mesajele vechi din chatul semnalelor trec în chatul fiecărui plan (o singură dată)
@@ -283,7 +283,7 @@ const stripePay=async(q,r,o)=>{
 const page=(q,t,b)=>ui.page({user:q.user||null,isAdmin:isAdm(q.user),path:q.path,title:t,body:b});
 const tbl=(h,r)=>`<div class='tw'><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${r.map(x=>`<tr>${x.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')||`<tr><td colspan=${h.length}>Nimic încă</td></tr>`}</tbody></table></div>`;
 const authCss='';
-const anav=`<div class='sub'><a href='/admin'>Panou</a><a href='/admin/cursuri'>Cursuri</a><a href='/admin/semnale'>Semnale</a><a href='/admin/cupoane'>Cupoane</a><a href='/admin/clienti'>Clienți</a><a href='/admin/chat'>Chat</a><a href='/admin/tickete'>Tickete</a><a href='/admin/live'>Live</a></div>`;
+const anav=`<div class='sub'><a href='/admin'>Panou</a><a href='/admin/cursuri'>Cursuri</a><a href='/admin/semnale'>Semnale</a><a href='/admin/cupoane'>Cupoane</a><a href='/admin/promo'>Promo</a><a href='/admin/clienti'>Clienți</a><a href='/admin/chat'>Chat</a><a href='/admin/tickete'>Tickete</a><a href='/admin/live'>Live</a></div>`;
 const cardHtml=(c,own)=>ui.courseCard({course:c,own});
 const getCourse=async p=>/^\d+$/.test(String(p))?await q1(`SELECT * FROM courses WHERE id=?`,p):await q1(`SELECT * FROM courses WHERE slug=?`,String(p));
 const att=new Map();
@@ -852,6 +852,11 @@ app.post('/admin/client/:id/muta',need,adm,async(q,r)=>{
   r.redirect('/admin/client/'+q.params.id);
 });
 app.post('/admin/client/:id/blocheaza',need,adm,async(q,r)=>{if(q.params.id!=q.user.id)await run(`UPDATE users SET blocked=1-blocked WHERE id=?`,q.params.id);r.redirect('/admin/client/'+q.params.id)});
+app.post('/admin/client/:id/nume',need,adm,async(q,r)=>{
+  const n=String(q.body.name||'').trim().replace(/\s+/g,' ').slice(0,80);
+  if(n)await run(`UPDATE users SET name=? WHERE id=?`,n,q.params.id);
+  r.redirect('/admin/client/'+q.params.id);
+});
 app.post('/admin/client/:id/parola',need,adm,async(q,r)=>{if(String(q.body.pass||'').length>=8)await run(`UPDATE users SET pass=? WHERE id=?`,bcrypt.hashSync(q.body.pass,10),q.params.id);r.redirect('/admin/client/'+q.params.id)});
 app.post('/admin/client/:id/sterge',need,adm,async(q,r)=>{if(q.params.id!=q.user.id){
   for(const t of ['access','login_log','messages','tickets'])try{await run(`DELETE FROM ${t} WHERE user_id=?`,q.params.id)}catch(e){}
@@ -883,6 +888,21 @@ app.get('/admin/live',need,adm,async(q,r)=>{
   r.send(page(q,'Live admin',ui.adminLive({on:await getS('is_live')==='1',embed:await getS('live_embed'),schedule:await getS('live_schedule')})));
 });
 app.post('/admin/live',need,adm,async(q,r)=>{await setS('is_live',q.body.is_live?'1':'0');await setS('live_embed',q.body.live_embed||'');await setS('live_schedule',q.body.live_schedule||'');r.redirect('/admin/live')});
+app.get('/admin/promo',need,adm,async(q,r)=>{const S=await SETS();r.send(page(q,'Admin promo',ui.adminPromo({on:S.promo_on==='1',kicker:S.promo_kicker,text:S.promo_text,code:S.promo_code,link:S.promo_link,label:S.promo_link_label})))});
+app.post('/admin/promo',need,adm,async(q,r)=>{
+  await setS('promo_on',q.body.promo_on?'1':'0');
+  await setS('promo_kicker',String(q.body.promo_kicker||'').trim().slice(0,40));
+  await setS('promo_text',String(q.body.promo_text||'').trim().slice(0,160));
+  await setS('promo_code',String(q.body.promo_code||'').trim().slice(0,40));
+  await setS('promo_link',String(q.body.promo_link||'').trim().slice(0,200));
+  await setS('promo_link_label',String(q.body.promo_link_label||'').trim().slice(0,40));
+  r.redirect('/admin/promo');
+});
+app.get('/promo',async(q,r)=>{
+  const S=await SETS();
+  r.set('Cache-Control','no-store');
+  r.json({on:S.promo_on==='1',kicker:S.promo_kicker||'',text:S.promo_text||'',code:S.promo_code||'',link:S.promo_link||'/cursuri',label:S.promo_link_label||''});
+});
 const mask=s=>String(s||'').replace(/:\/\/([^:\/]+):([^@\/]+)@/,'://$1:***@');
 const hint=(m,c)=>{const g=cfg(),a=[];if(g.placeholder)a.push('Șterge parantezele pătrate [ ] din jurul parolei.');if(g.atCount>1)a.push('Parola conține @ — în șir scrie %40 în locul lui.');m=String(m||'')+' '+String(c||'');if(/password authentication failed/i.test(m))a.push('Parola din șir nu e corectă pentru user-ul '+g.user+'.');else if(/tenant\/user.*not found|Tenant or user not found/i.test(m))a.push('Ref-ul sau regiunea din șir nu corespunde proiectului. Ia șirul din Supabase → Connect → Transaction pooler.');else if(/ENOTFOUND|EAI_AGAIN/i.test(m))a.push('Host-ul din șir nu există — verifică regiunea și ref-ul.');else if(/ECONNREFUSED|ETIMEDOUT|timeout/i.test(m))a.push('Folosește pooler-ul (port 6543), nu conexiunea directă (5432).');else if(/certificate|self.signed/i.test(m))a.push('Problemă de certificat SSL.');return a.join(' ')};
 const cfg=()=>{const u=process.env.DATABASE_URL||'',o={set:!!u};if(!u)return o;try{const h=u.replace(/^postgres(ql)?:\/\//,''),at=h.lastIndexOf('@'),cred=at>0?h.slice(0,at):'',rest=at>0?h.slice(at+1):h;o.user=(cred.split(':')[0]||'').replace(/[?#].*$/,'');o.host=(rest.split('/')[0]||'');o.placeholder=/\[|\]|YOUR-DATABASE-PASSWORD/i.test(u);o.direct=/^db\.[a-z0-9]+\.supabase\.co/i.test(o.host||'');o.pooler=/pooler\.supabase\.com/i.test(o.host||'');o.atCount=(u.match(/@/g)||[]).length}catch(e){}return o};
