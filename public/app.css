@@ -880,21 +880,20 @@ main > .sub a:hover{color:var(--text);border-color:var(--line2);background:rgba(
 @media(max-width:900px){.proof-strip{width:calc(100% - 20px)}}
 @media(max-width:560px){.proof-grid{grid-template-columns:1fr}.dc-adm-reset .btn{width:100%}}
 
-/* ── colț promo (marketing, controlat din admin) ──── */
-.promo-corner{position:fixed;left:16px;bottom:16px;z-index:70;width:274px;max-width:calc(100% - 32px);padding:15px 16px 14px;border-radius:18px;border:1px solid rgba(255,150,110,.28);background:linear-gradient(165deg,rgba(38,22,24,.98),rgba(16,12,18,.99));box-shadow:0 20px 50px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);color:var(--text)}
+/* ── colț promo (panglică diagonală, controlată din admin) ──── */
+.promo-corner{position:fixed;left:0;bottom:0;width:222px;height:222px;z-index:80;pointer-events:none}
 .promo-corner[hidden]{display:none!important}
-.promo-corner.in{animation:promoIn .45s var(--ease) both}
-@keyframes promoIn{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
-.promo-k{display:inline-block;font-family:var(--mono);font-size:9px;letter-spacing:.16em;text-transform:uppercase;color:#1A0A0C;background:linear-gradient(96deg,#FFD9C6,#FF7A5F);border-radius:99px;padding:3px 9px;margin-bottom:9px}
-.promo-k[hidden]{display:none}
-.promo-t{font-size:13.5px;line-height:1.5;color:#EDE7E2;margin:0 0 10px}
-.promo-code{display:inline-block;font-family:var(--mono);font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:#FFD9C6;background:rgba(255,120,100,.1);border:1px dashed rgba(255,150,110,.5);border-radius:10px;padding:7px 12px;cursor:pointer;transition:.2s var(--ease)}
-.promo-code:hover{background:rgba(255,120,100,.18);border-style:solid}
-.promo-code[hidden]{display:none}
-.promo-l{display:inline-block;margin-top:11px;font-size:12.5px;color:#FFC6A8;border-bottom:1px solid rgba(255,198,168,.3);padding-bottom:1px}
-.promo-l:hover{color:#FFD9C4;border-color:#FFD9C4}
-.promo-l[hidden]{display:none}
-.promo-x{position:absolute;top:8px;right:8px;width:24px;height:24px;border-radius:50%;border:0;background:none;color:var(--dim);font-size:17px;line-height:1;cursor:pointer;transition:.2s}
-.promo-x:hover{color:var(--text);background:rgba(255,255,255,.08)}
-@media(max-width:600px){.promo-corner{left:10px;right:10px;bottom:10px;width:auto;max-width:none;padding:13px 14px 12px}.promo-t{font-size:13px}}
+.promo-corner.in{animation:promoIn .5s var(--ease) both}
+@keyframes promoIn{from{opacity:0;transform:translate(-16px,16px)}to{opacity:1;transform:none}}
+.promo-rib{position:absolute;inset:0;display:block;pointer-events:auto;clip-path:polygon(0 0,0 100%,100% 100%);background:linear-gradient(135deg,#FF9A6B 0%,#FF5F3D 44%,#B3271B 100%);text-decoration:none;box-shadow:inset 0 0 0 1px rgba(255,190,160,.28)}
+.promo-rib:hover{filter:brightness(1.07)}
+.promo-txt{position:absolute;left:33%;bottom:33%;transform:translate(-50%,50%) rotate(45deg);display:flex;flex-direction:column;align-items:center;gap:5px;color:#fff;white-space:nowrap;text-shadow:0 1px 2px rgba(70,12,0,.4)}
+.promo-txt b{font-family:'Inter Tight',system-ui,sans-serif;font-size:14px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;line-height:1}
+.promo-txt small{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;opacity:.92;line-height:1}
+.promo-txt small[hidden]{display:none}
+.promo-x{position:absolute;left:138px;bottom:78px;width:30px;height:30px;border-radius:50%;border:1px solid rgba(255,255,255,.28);background:rgba(12,14,18,.86);color:#fff;font-size:16px;line-height:1;display:grid;place-items:center;padding:0;cursor:pointer;pointer-events:auto;backdrop-filter:blur(6px);transition:.2s var(--ease)}
+.promo-x:hover{background:rgba(20,22,28,.96);border-color:rgba(255,255,255,.5)}
+.promo-static{position:absolute!important;left:0;bottom:0}
+.promo-demo{position:relative;height:232px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:radial-gradient(120% 90% at 88% 8%,rgba(255,120,90,.13),transparent 62%),linear-gradient(160deg,#151019,#0B0A10)}
+@media(max-width:600px){.promo-corner{width:168px;height:168px}.promo-txt{gap:4px}.promo-txt b{font-size:11px;letter-spacing:.05em}.promo-txt small{font-size:8px;letter-spacing:.1em}.promo-x{left:102px;bottom:58px;width:26px;height:26px;font-size:14px}}
 @media(prefers-reduced-motion:reduce){.promo-corner.in{animation:none}}
