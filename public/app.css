@@ -95,6 +95,9 @@ p{margin:0}
   box-shadow:0 4px 14px rgba(255,90,95,.35),inset 0 1px 0 rgba(255,255,255,.4);
   font-family:var(--serif);font-style:italic;font-size:16px;color:#2A0C10;
 }
+.brand img.mark{background:none;box-shadow:none;object-fit:contain;padding:0;display:block}
+.f-brand img.mark{vertical-align:middle;margin-right:9px}
+@media(max-width:520px){.brand img.mark{width:26px;height:26px}}
 .nav .links{display:flex;align-items:center;gap:2px}
 .nav .links a{font-size:14px;font-weight:500;color:var(--muted);padding:8px 13px;border-radius:999px;transition:.22s var(--ease)}
 .nav .links a:hover{color:var(--text);background:rgba(255,255,255,.05)}

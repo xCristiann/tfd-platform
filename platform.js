@@ -109,7 +109,8 @@ async function migrate(){
 let PR=null;
 const prep=()=>PR||(PR=(async()=>{await db.ensure();await migrate();})().catch(e=>{PR=null;console.error('Migrare:',e);throw e}));
 app.use(async(q,r,n)=>{try{await prep();n()}catch(e){n(e)}});
-const tfdSes=d=>session({name:'tfd_sess',keys:SECRETS,httpOnly:true,sameSite:'lax',secure:false,path:'/',maxAge:7*864e5,domain:d});
+// cookie de sesiune: fără maxAge, deci browserul îl șterge la închiderea tabului/browserului
+const tfdSes=d=>session({name:'tfd_sess',keys:SECRETS,httpOnly:true,sameSite:'lax',secure:!!d,path:'/',domain:d});
 const SES_LOCAL=tfdSes(undefined),SES_MAIN=tfdSes('.thefundeddiaries.com');
 app.use((q,r,n)=>{const h=String(q.headers['x-forwarded-host']||q.headers.host||'').toLowerCase();return /(^|\.)thefundeddiaries\.com$/.test(h)?SES_MAIN(q,r,n):SES_LOCAL(q,r,n)});
 app.use(async(q,r,n)=>{q.user=q.session.uid?await q1(`SELECT * FROM users WHERE id=?`,q.session.uid):null;if(q.user&&q.user.blocked){q.session=null;q.user=null}n()});
@@ -158,6 +159,16 @@ const grantAccess=async(uid,cid)=>{
   if(!dup)await run(`INSERT INTO access(user_id,course_id,source) VALUES(?,?,?) ON CONFLICT DO NOTHING`,+uid,+cid,'stripe');
   return true;
 };
+// cursul Gold/Platinum include o lună de semnale pe planul lui
+const grantSigForCourse=async(uid,c)=>{
+  const p=coursePlanKey(c);
+  if(!p||!uid)return false;
+  const u=await q1(`SELECT sig_gold_until,sig_platinum_until FROM users WHERE id=?`,+uid);
+  if(!u)return false;
+  const f='sig_'+p+'_until';
+  await run(`UPDATE users SET ${f}=? WHERE id=?`,until(u[f],30),+uid);
+  return true;
+};
 const stripeSession=async id=>{
   const k=stripeKey();if(!k||!id)return null;
   try{
@@ -174,6 +185,8 @@ const settlePaid=async(uid,m,ref,amount)=>{
     if(!dup){
       await ins(`INSERT INTO payments(user_id,course_id,amount,status,kind,note,coupon) VALUES(?,?,?,?,?,?,?)`,+uid,+m.course_id,amount,'platit','curs',ref,code||null);
       if(code)await run(`UPDATE coupons SET uses=uses+1 WHERE code=?`,code);
+      const cc=await q1(`SELECT * FROM courses WHERE id=?`,+m.course_id);
+      if(cc)await grantSigForCourse(uid,cc);
     }
     await grantAccess(uid,m.course_id);
     return true;
@@ -269,7 +282,13 @@ app.post('/login',async(q,r)=>{
   await run(`INSERT INTO login_log(user_id,ip,ua) VALUES(?,?,?)`,u.id,q.ip,(q.get('user-agent')||'').slice(0,200));
   r.redirect(isAdm(u)?'/admin':'/cont');
 });
-app.get('/logout',async(q,r)=>{q.session=null;r.redirect('/')});
+app.get('/logout',async(q,r)=>{
+  const h=String(q.headers['x-forwarded-host']||q.headers.host||'').toLowerCase();
+  const d=/(^|\.)thefundeddiaries\.com$/.test(h)?'.thefundeddiaries.com':undefined;
+  q.session=null;
+  r.clearCookie('tfd_sess',{path:'/',domain:d});
+  r.redirect('/');
+});
 app.get('/',async(q,r)=>{
   const cs=await qa(`SELECT * FROM courses WHERE published=1 ORDER BY sort_order,id`),S=await SETS();
   const owns=q.user?new Set((await qa(`SELECT course_id FROM access WHERE user_id=?`,q.user.id)).map(x=>x.course_id)):new Set();
@@ -299,9 +318,9 @@ app.get('/cursuri/:slug',async(q,r)=>{
   let buy='';
   if(own){
     buy=`<a class='btn primary full' href='/curs/${esc(c.slug||c.id)}'>Deschide cursul</a>`;
-    if(admin&&c.price>0)buy+=`<p class='mut' style='margin-top:16px;font-size:12.5px'>Previzualizare admin — așa vede un client pagina de cumpărare:</p>`+ui.buyBox({action:'/cumpara/'+c.id,preview:courseUrl(c),price:c.price,currency:c.currency,cp:cv.cp,err:cv.err,label2:'Previzualizare',label:'Cumpără cursul'});
+    if(admin&&c.price>0)buy+=`<p class='mut' style='margin-top:16px;font-size:12.5px'>Previzualizare admin — așa vede un client pagina de cumpărare:</p>`+ui.buyBox({action:'/cumpara/'+c.id,preview:courseUrl(c),price:c.price,currency:c.currency,cp:cv.cp,err:cv.err,label2:'Previzualizare',label:'Cumpără cursul',plan:coursePlanKey(c)});
   }else if(c.price>0){
-    buy=ui.buyBox({action:'/cumpara/'+c.id,preview:courseUrl(c),price:c.price,currency:c.currency,cp:cv.cp,err:cv.err,label:'Cumpără cursul'});
+    buy=ui.buyBox({action:'/cumpara/'+c.id,preview:courseUrl(c),price:c.price,currency:c.currency,cp:cv.cp,err:cv.err,label:'Cumpără cursul',plan:coursePlanKey(c)});
   }else{
     buy=`<div class='card' style='padding:22px'><p style='margin:0 0 14px;font-size:13.5px'>Acest curs este gratuit. Deschide-l acum din contul tău.</p><form method='post' action='/acces-gratuit/${c.id}'><button class='btn primary full'>Deschide cursul</button></form></div>`;
   }
@@ -325,6 +344,7 @@ app.post('/cumpara/:id',need,async(q,r)=>{
   await ins(`INSERT INTO payments(user_id,course_id,amount,status,kind,coupon) VALUES(?,?,?,?,?,?)`,q.user.id,c.id,amount,'test','curs',code);
   if(code)await run(`UPDATE coupons SET uses=uses+1 WHERE code=?`,code);
   await run(`INSERT INTO access(user_id,course_id,source) VALUES(?,?,?) ON CONFLICT DO NOTHING`,q.user.id,c.id,'test');
+  await grantSigForCourse(q.user.id,c);
   r.redirect('/curs/'+(c.slug||c.id));
 });
 app.get('/cont',need,async(q,r)=>{
@@ -379,7 +399,8 @@ app.get('/semnale/:plan',async(q,r)=>{
   const off=S.sig_enabled!=='1';
   const ch=chatChannel('sig-'+P.k);
   const co=act?await chatData(q,ch):null;
-  const chat=co?ui.chatPage({list:co.list,hash:co.hash,side:co.side,members:co.members,messages:co.count,canWrite:co.canWrite,emo:co.emo,channel:ch,channels:[ch],pinned:co.pinned,isAdmin:isAdm(u),meId:u.id,readOnly:!isAdm(u),readOnlyText:'Aici scrie doar echipa. Tu poți citi semnalele în timp real și poți reacționa la mesaje.'}):'';
+  const cfg=await chatCfg(ch.k);
+  const chat=co?ui.chatPage({list:co.list,hash:co.hash,side:co.side,members:co.members,messages:co.count,canWrite:co.canWrite,emo:co.emo,channel:ch,channels:[ch],pinned:co.pinned,isAdmin:isAdm(u),meId:u.id,readOnly:!isAdm(u),notice:cfg.off?'Chatul semnalelor este oprit momentan de echipă. Poți citi mesajele publicate.':(cfg.slow>0?'Mod lent: o reacție la '+cfg.slow+' secunde.':''),readOnlyText:'Aici scrie doar echipa. Tu poți citi semnalele în timp real și poți reacționa la mesaje.',mod:isAdm(u)?{off:cfg.off,slow:cfg.slow,label:'#'+ch.t}:null}):'';
   const buy=(act||off)?'':ui.buyBox({action:'/semnale/'+P.k+'/cumpara',preview:'/semnale/'+P.k,price:+S[P.p]||0,currency:S.sig_currency||'EUR',cp:cv.cp,err:cv.err,label2:'Abonament semnale',label:'Abonează-te',anon:!u,note:((+S[P.d]||30)+' zile de acces. Te abonezi ca să vezi semnalele pe '+(S[P.t]||'Dow Jones Platinum')+' imediat ce apar.')});
   r.send(page(q,'Semnale - '+(S[P.t]||P.k),ui.planDetail({S,P,user:u||null,isAdmin:isAdm(u),active:act,until:u&&u[P.f]?String(u[P.f]):'',chat,buy,disabled:off,paid:q.query.platit==='1'})));
 });
@@ -417,6 +438,14 @@ const CHANNELS=[{k:'general',t:'chat-general',i:'#'},{k:'dovezi',t:'dovezi',i:'�
 const SIG_CHANNELS=[{k:'sig-gold',t:'Dow Jones Gold',i:'◆'},{k:'sig-platinum',t:'Dow Jones Platinum',i:'◆'}];
 const chatChannel=c=>[...CHANNELS,...SIG_CHANNELS].find(x=>x.k===String(c||''))||CHANNELS[0];
 const isSigChannel=k=>/^sig-(gold|platinum)$/.test(String(k||''));
+/* setările de moderare se salvează pe canal: chat general/dovezi împart cheile vechi, fiecare chat de semnale are ale lui */
+const chatCfgKey=(k,f)=>'chat_'+f+(isSigChannel(k)?'_'+k:'');
+const chatCfg=async k=>({off:await getS(chatCfgKey(k,'off'))==='1',slow:Math.max(0,+await getS(chatCfgKey(k,'slow'))||0)});
+const saveChatCfg=async(q,ch)=>{
+  await setS(chatCfgKey(ch.k,'off'),q.body.chat_off?'1':'0');
+  await setS(chatCfgKey(ch.k,'slow'),String(Math.max(0,Math.min(3600,Math.round(+q.body.chat_slow||0)))));
+};
+const chatBack=ch=>isSigChannel(ch.k)?'/semnale/'+ch.k.slice(4):'/chat?c='+ch.k;
 const mediaUrl=u=>/^\/media\/\d+$/.test(String(u||''))?String(u):'';
 const h32=s=>{let h=5381;for(let i=0;i<s.length;i++)h=(((h<<5)+h)^s.charCodeAt(i))>>>0;return h.toString(36)};
 const chatData=async(q,ch)=>{
@@ -495,23 +524,20 @@ app.get('/chat',need,async(q,r)=>{
     if(isXhr(q))return r.json(await chatData(q,ch));
     return r.redirect('/semnale/'+ch.k.slice(4));
   }
-  const o=await chatData(q,ch),off=await getS('chat_off')==='1',slow=Math.max(0,+await getS('chat_slow')||0);
+  const o=await chatData(q,ch),cfg=await chatCfg(ch.k);
   if(isXhr(q))return r.json(o);
-  const notice=off?'Chatul este oprit momentan de echipă. Poți citi mesajele publicate.':(slow>0?('Mod lent: un mesaj la '+slow+' secunde.'):'');
-  r.send(page(q,'Chat',ui.chatPage({list:o.list,hash:o.hash,side:o.side,members:o.members,messages:o.count,canWrite:o.canWrite&&!off,muteUntil:q.user.muted_until||'',emo:o.emo,channel:ch,channels:CHANNELS,pinned:o.pinned,isAdmin:isAdm(q.user),meId:q.user.id,notice})));
+  const notice=cfg.off?'Chatul este oprit momentan de echipă. Poți citi mesajele publicate.':(cfg.slow>0?('Mod lent: un mesaj la '+cfg.slow+' secunde.'):'');
+  r.send(page(q,'Chat',ui.chatPage({list:o.list,hash:o.hash,side:o.side,members:o.members,messages:o.count,canWrite:o.canWrite&&!cfg.off,muteUntil:q.user.muted_until||'',emo:o.emo,channel:ch,channels:CHANNELS,pinned:o.pinned,isAdmin:isAdm(q.user),meId:q.user.id,notice,mod:isAdm(q.user)?{off:cfg.off,slow:cfg.slow,label:'#'+ch.t}:null})));
 });
 app.post('/chat',need,async(q,r)=>{
   const ch=chatChannel(q.body.c),back=isSigChannel(ch.k)?'/semnale/'+ch.k.slice(4):'/chat?c='+ch.k;
-  if(isSigChannel(ch.k)){
-    if(!isAdm(q.user))return isXhr(q)?r.status(403).json({err:'Aici scrie doar echipa.'}):r.redirect(back);
-  }else{
-    const off=await getS('chat_off')==='1',slow=Math.max(0,+await getS('chat_slow')||0);
-    if(off&&!isAdm(q.user))return isXhr(q)?r.status(403).json({err:'Chatul este oprit momentan de echipă.'}):r.redirect(back);
-    if(slow>0&&!isAdm(q.user)){
-      const last=await q1(`SELECT created_at FROM messages WHERE user_id=? AND COALESCE(channel,'general')=? AND deleted=0 ORDER BY id DESC LIMIT 1`,q.user.id,ch.k);
-      const wait=last?slow-Math.floor((Date.now()-UPT(last.created_at))/1000):0;
-      if(wait>0)return isXhr(q)?r.status(429).json({err:'Mod lent: poți scrie din nou în '+wait+' '+(wait===1?'secundă':'secunde')+'.'}):r.redirect(back);
-    }
+  if(isSigChannel(ch.k)&&!isAdm(q.user))return isXhr(q)?r.status(403).json({err:'Aici scrie doar echipa.'}):r.redirect(back);
+  const cfg=await chatCfg(ch.k);
+  if(cfg.off&&!isAdm(q.user))return isXhr(q)?r.status(403).json({err:'Chatul este oprit momentan de echipă.'}):r.redirect(back);
+  if(cfg.slow>0&&!isAdm(q.user)){
+    const last=await q1(`SELECT created_at FROM messages WHERE user_id=? AND COALESCE(channel,'general')=? AND deleted=0 ORDER BY id DESC LIMIT 1`,q.user.id,ch.k);
+    const wait=last?cfg.slow-Math.floor((Date.now()-UPT(last.created_at))/1000):0;
+    if(wait>0)return isXhr(q)?r.status(429).json({err:'Mod lent: poți scrie din nou în '+wait+' '+(wait===1?'secundă':'secunde')+'.'}):r.redirect(back);
   }
   if(muted(q.user))return isXhr(q)?r.status(403).json({err:'Ai chat-ul oprit până la '+(q.user.muted_until||'')+' UTC.'}):r.redirect(back);
   const b=String(q.body.body||'').trim().slice(0,1000);
@@ -534,6 +560,15 @@ app.post('/chat/:id/react',need,async(q,r)=>{
   const mid=+q.params.id;
   const emoji=String(q.body.emoji||'').trim().slice(0,8);
   if(!emoji||!mid)return r.sendStatus(400);
+  const mrow=await q1(`SELECT channel FROM messages WHERE id=?`,mid);
+  if(!mrow)return r.sendStatus(404);
+  const ck=chatChannel(mrow.channel).k,rcfg=await chatCfg(ck);
+  if(!isAdm(q.user)&&rcfg.off)return r.status(403).json({err:'Chatul este oprit momentan de echipă.'});
+  if(!isAdm(q.user)&&rcfg.slow>0){
+    const lastR=await q1(`SELECT r.created_at FROM message_reactions r JOIN messages m ON m.id=r.message_id WHERE r.user_id=? AND COALESCE(m.channel,'general')=? ORDER BY r.id DESC LIMIT 1`,q.user.id,ck);
+    const waitR=lastR?rcfg.slow-Math.floor((Date.now()-UPT(lastR.created_at))/1000):0;
+    if(waitR>0)return r.status(429).json({err:'Mod lent: poți reacționa din nou în '+waitR+' '+(waitR===1?'secundă':'secunde')+'.'});
+  }
   const existing=await q1(`SELECT id FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?`,mid,q.user.id,emoji);
   if(existing)await run(`DELETE FROM message_reactions WHERE id=?`,existing.id);
   else await ins(`INSERT INTO message_reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)`,mid,q.user.id,emoji,ts());
@@ -773,10 +808,15 @@ app.get('/admin/chat',need,adm,async(q,r)=>{
   const ms=await qa(`SELECT m.*,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 AND COALESCE(m.channel,'general') IN ('general','dovezi') ORDER BY m.id DESC LIMIT 300`);
   r.send(page(q,'Admin chat',ui.adminChat({rows:ms,q:q.query.q||'',off:await getS('chat_off')==='1',slow:await getS('chat_slow')||'0'})));
 });
+app.post('/chat/setari',need,adm,async(q,r)=>{
+  const ch=chatChannel(q.body.c);
+  await saveChatCfg(q,ch);
+  r.redirect(chatBack(ch));
+});
 app.post('/admin/chat/setari',need,adm,async(q,r)=>{
-  await setS('chat_off',q.body.chat_off?'1':'0');
-  await setS('chat_slow',String(Math.max(0,Math.min(3600,Math.round(+q.body.chat_slow||0)))));
-  r.redirect('/admin/chat');
+  const ch=chatChannel(q.body.c||'general');
+  await saveChatCfg(q,ch);
+  r.redirect(isSigChannel(ch.k)?chatBack(ch):'/admin/chat');
 });
 app.get('/admin/tickete',need,adm,async(q,r)=>{
   const st=String(q.query.s||''),ts1=await qa(`SELECT t.*,u.email,u.name FROM tickets t LEFT JOIN users u ON u.id=t.user_id ${st?`WHERE t.status=?`:`WHERE t.status<>'inchis'`} ORDER BY t.updated_at DESC, t.id DESC LIMIT 300`,...(st?[st]:[]));
