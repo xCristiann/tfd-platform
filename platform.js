@@ -293,15 +293,15 @@ app.get('/register',async(q,r)=>{
 });
 app.post('/register',async(q,r)=>{
   if(q.user)return r.redirect('/cont');
-  const n=String(q.body.name||'').trim().slice(0,40),sn=String(q.body.surname||'').trim().slice(0,40),st=String(q.body.street||'').trim().slice(0,120),cy=String(q.body.city||'').trim().slice(0,60),co=String(q.body.country||'').trim().slice(0,60);
-  const miss=[...(!n?['numele']:[]),...(!sn?['prenumele']:[]),...(!st?['strada']:[]),...(!cy?['orașul']:[]),...(!co?['țara']:[])];
+  const n=String(q.body.name||'').trim().slice(0,40),sn=String(q.body.surname||'').trim().slice(0,40),co=String(q.body.country||'').trim().slice(0,60);
+  const miss=[...(!n?['numele']:[]),...(!sn?['prenumele']:[]),...(!co?['țara']:[])];
   if(miss.length)return r.redirect('/register?e='+encodeURIComponent('Completează '+miss.join(', ')+'.'));
   if(!q.body.terms)return r.redirect('/register?e='+encodeURIComponent('Bifează că accepți termenii și condițiile.'));
   const e=String(q.body.email||'').trim().toLowerCase(),p=String(q.body.pass||'');
   if(!/^\S+@\S+\.\S+$/.test(e)||p.length<8)return r.redirect('/register?e='+encodeURIComponent('Email sau parolă invalide'));
   if(p!==String(q.body.pass2||''))return r.redirect('/register?e='+encodeURIComponent('Parolele nu coincid. Scrie aceeași parolă de două ori.'));
   if(await q1(`SELECT 1 x FROM users WHERE email=?`,e))return r.redirect('/register?e='+encodeURIComponent('Email deja folosit'));
-  const id=await ins(`INSERT INTO users(email,name,surname,street,city,country,terms_at,pass) VALUES(?,?,?,?,?,?,?,?)`,e,(n+' '+sn).slice(0,80),sn,st,cy,co,ts(),bcrypt.hashSync(p,10));
+  const id=await ins(`INSERT INTO users(email,name,surname,country,terms_at,pass) VALUES(?,?,?,?,?,?)`,e,(n+' '+sn).slice(0,80),sn,co,ts(),bcrypt.hashSync(p,10));
   q.session.uid=id;tabCookie(q,r);r.redirect('/cont');
 });
 app.get('/login',async(q,r)=>r.send(page(q,'Autentificare',ui.loginPage({error:q.query.e?'Date greșite sau cont blocat':''}))));
