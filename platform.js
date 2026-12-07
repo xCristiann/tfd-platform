@@ -1,4 +1,4 @@
-const express=require('express'),session=require('cookie-session'),bcrypt=require('bcryptjs'),path=require('path'),fs=require('fs'),db=require('./db');
+const express=require('express'),session=require('cookie-session'),bcrypt=require('bcryptjs'),path=require('path'),fs=require('fs'),db=require('./db'),ncrypt=require('crypto');
 const ROOT=[__dirname,path.join(__dirname,'..')].find(d=>fs.existsSync(path.join(d,'views','landing.html')))||__dirname;
 const app=express();app.set('trust proxy',true);
 app.post('/stripe/webhook',express.raw({type:'application/json'}),async(q,r)=>{
@@ -82,6 +82,9 @@ const DDL=[
 `UPDATE signotes SET plan='gold' WHERE plan IS NULL OR plan=''`,
 `CREATE TABLE IF NOT EXISTS tickets(id SERIAL PRIMARY KEY,user_id INTEGER,subject TEXT NOT NULL,status TEXT DEFAULT 'deschis',created_at TEXT,updated_at TEXT)`,
 `CREATE TABLE IF NOT EXISTS ticket_msgs(id SERIAL PRIMARY KEY,ticket_id INTEGER,user_id INTEGER,body TEXT NOT NULL,is_admin INTEGER DEFAULT 0,created_at TEXT)`,
+`CREATE TABLE IF NOT EXISTS password_resets(id SERIAL PRIMARY KEY,user_id INTEGER NOT NULL,token_hash TEXT NOT NULL,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT)`,
+`CREATE INDEX IF NOT EXISTS password_resets_hash ON password_resets(token_hash)`,
+`CREATE TABLE IF NOT EXISTS email_log(id SERIAL PRIMARY KEY,user_id INTEGER,from_addr TEXT,to_addr TEXT,subject TEXT,status TEXT,error TEXT,created_at TEXT)`,
 `ALTER TABLE signals ENABLE ROW LEVEL SECURITY`,
 `ALTER TABLE messages ENABLE ROW LEVEL SECURITY`,
 `ALTER TABLE tickets ENABLE ROW LEVEL SECURITY`,
@@ -282,11 +285,92 @@ const stripePay=async(q,r,o)=>{
 };
 const page=(q,t,b)=>ui.page({user:q.user||null,isAdmin:isAdm(q.user),path:q.path,title:t,body:b});
 const tbl=(h,r)=>`<div class='tw'><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${r.map(x=>`<tr>${x.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')||`<tr><td colspan=${h.length}>Nimic încă</td></tr>`}</tbody></table></div>`;
+
+/* ── email (Resend): expeditoare pe domeniul propriu ───────── */
+const mailKey=()=>String(process.env.RESEND_API_KEY||'').trim();
+const mailDomain=()=>String(process.env.EMAIL_FROM_DOMAIN||'thefundeddiaries.com').replace(/^@+/,'').toLowerCase();
+const mailSenders=()=>{
+  const raw=String(process.env.EMAIL_SENDERS||'').split(',').map(x=>x.trim().toLowerCase()).filter(x=>/^[a-z0-9._-]{2,40}$/.test(x));
+  return [...new Set(raw.length?raw:['contact','support','risk','cristian'])];
+};
+const mailName=l=>({contact:'The Funded Diaries',support:'Suport The Funded Diaries',risk:'Risk · The Funded Diaries',cristian:'Cristian · The Funded Diaries'}[l]||'The Funded Diaries');
+const mailFrom=l=>mailName(l)+' <'+l+'@'+mailDomain()+'>';
+const mailHtml=(text,o)=>{
+  o=o||{};
+  const body=String(text||'').split(/\n{2,}/).map(p=>`<p style="margin:0 0 14px">${esc(p).replace(/\n/g,'<br>')}</p>`).join('');
+  const btn=o.url?`<p style="margin:24px 0"><a href="${esc(o.url)}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#FF6B6B;color:#ffffff;text-decoration:none;font-weight:600">${esc(o.label||'Deschide')}</a></p>`:'';
+  return `<!doctype html><html lang="ro"><body style="margin:0;padding:0;background:#f6f4f2"><div style="max-width:560px;margin:0 auto;padding:32px 22px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.65;color:#1c1a1f"><p style="font-family:Georgia,serif;font-size:20px;margin:0 0 22px">The Funded Diaries</p>${body}${btn}<p style="margin:26px 0 0;padding-top:16px;border-top:1px solid #e6e1dd;font-size:12px;color:#8a8590">${esc(o.footer||'Ai primit acest email de la echipa The Funded Diaries.')}</p></div></body></html>`;
+};
+const mailError=j=>{const e=(j&&(j.error||j))||{};return String((e&&e.message)||(j&&j.message)||'Eroare Resend').replace(/\s+/g,' ').slice(0,240)};
+const sendMailBatch=async list=>{
+  const key=mailKey();
+  if(!key)return list.map(()=>({ok:false,error:'RESEND_API_KEY nu este configurat pe server.'}));
+  const out=[];
+  for(let i=0;i<list.length;i+=100){
+    const chunk=list.slice(i,i+100);
+    try{
+      const res=await fetch('https://api.resend.com/emails/batch',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(chunk)});
+      const j=await res.json().catch(()=>null);
+      const data=j&&Array.isArray(j.data)?j.data:null;
+      if(!res.ok||!data){const er=mailError(j)||('Resend '+res.status);chunk.forEach(()=>out.push({ok:false,error:er}));continue}
+      chunk.forEach((_,idx)=>{const x=data[idx];out.push(x&&x.id?{ok:true,id:x.id}:{ok:false,error:data.length!==chunk.length?'Răspuns incomplet de la Resend.':'Resend nu a returnat id.'})});
+    }catch(e){const er=String((e&&e.message)||e).slice(0,200);chunk.forEach(()=>out.push({ok:false,error:er}))}
+  }
+  return out;
+};
+const logMail=(uid,from,to,subject,status,error)=>run(`INSERT INTO email_log(user_id,from_addr,to_addr,subject,status,error,created_at) VALUES(?,?,?,?,?,?,?)`,uid,from,to,subject,status,error||'',ts());
+const resetHash=t=>ncrypt.createHash('sha256').update(String(t)).digest('hex');
+const resetNew=()=>ncrypt.randomBytes(32).toString('hex');
+const forgotHits=new Map();
+const forgotAllowed=ip=>{
+  const k='f:'+ip,a=forgotHits.get(k)||{n:0,t:Date.now()};
+  if(Date.now()-a.t>36e5){a.n=0;a.t=Date.now()}
+  a.n++;forgotHits.set(k,a);
+  return a.n<=6;
+};
 const authCss='';
 const anav=`<div class='sub'><a href='/admin'>Panou</a><a href='/admin/cursuri'>Cursuri</a><a href='/admin/semnale'>Semnale</a><a href='/admin/cupoane'>Cupoane</a><a href='/admin/promo'>Promo</a><a href='/admin/clienti'>Clienți</a><a href='/admin/chat'>Chat</a><a href='/admin/tickete'>Tickete</a><a href='/admin/live'>Live</a></div>`;
 const cardHtml=(c,own)=>ui.courseCard({course:c,own});
 const getCourse=async p=>/^\d+$/.test(String(p))?await q1(`SELECT * FROM courses WHERE id=?`,p):await q1(`SELECT * FROM courses WHERE slug=?`,String(p));
 const att=new Map();
+app.get('/forgot',(q,r)=>q.user?r.redirect('/cont'):r.send(page(q,'Am uitat parola',ui.forgotPage({error:q.query.e?String(q.query.e):'',info:q.query.trimis==='1'?'Dacă adresa există în platformă, ai primit un email cu linkul de resetare. Verifică și folderul Spam.':''}))));
+app.post('/forgot',async(q,r)=>{
+  const e=String(q.body.email||'').trim().toLowerCase();
+  if(!/^\S+@\S+\.\S+$/.test(e))return r.redirect('/forgot?e='+encodeURIComponent('Scrie adresa de email cu care te-ai înregistrat.'));
+  if(!forgotAllowed(q.ip))return r.redirect('/forgot?e='+encodeURIComponent('Prea multe cereri. Încearcă din nou peste o oră.'));
+  const u=await q1(`SELECT id,email,name FROM users WHERE email=? AND COALESCE(blocked,0)=0`,e);
+  if(u&&mailKey()){
+    const tok=resetNew();
+    await run(`INSERT INTO password_resets(user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?)`,u.id,resetHash(tok),ts(new Date(Date.now()+36e5)),ts());
+    const url=baseUrl(q)+'/reset?token='+tok;
+    const text='Salut'+(u.name?', '+u.name:'')+'!\n\nAi cerut resetarea parolei pentru contul tău The Funded Diaries.\nApasă butonul de mai jos și alege o parolă nouă. Linkul este valabil o oră și poate fi folosit o singură dată.\n\nDacă nu ai cerut tu resetarea, ignoră acest email. Parola rămâne neschimbată.';
+    const res=await sendMailBatch([{from:mailFrom('contact'),to:[u.email],subject:'Resetarea parolei · The Funded Diaries',text,html:mailHtml(text,{url,label:'Alege parola nouă',footer:'Ai primit acest email pentru că ai cerut resetarea parolei contului tău. Dacă nu ai cerut tu, ignoră mesajul.'}),reply_to:'contact@'+mailDomain()}]);
+    try{await logMail(u.id,'contact@'+mailDomain(),u.email,'Resetarea parolei',res[0]&&res[0].ok?'trimis':'eroare',res[0]&&res[0].ok?'':(res[0]&&res[0].error)||'')}catch(err){}
+  }
+  r.redirect('/forgot?trimis=1');
+});
+app.get('/reset',async(q,r)=>{
+  const t=String(q.query.token||'').trim();
+  if(!t)return r.redirect('/forgot');
+  const row=await q1(`SELECT * FROM password_resets WHERE token_hash=? AND used_at IS NULL ORDER BY id DESC LIMIT 1`,resetHash(t));
+  if(!row)return r.send(page(q,'Link invalid',ui.resetPage({expired:true})));
+  if(UPT(row.expires_at)<Date.now()){
+    await run(`UPDATE password_resets SET used_at=? WHERE id=?`,ts(),row.id);
+    return r.send(page(q,'Link expirat',ui.resetPage({expired:true})));
+  }
+  r.send(page(q,'Parolă nouă',ui.resetPage({token:t})));
+});
+app.post('/reset',async(q,r)=>{
+  const t=String(q.body.token||'').trim(),p1=String(q.body.pass||''),p2=String(q.body.pass2||'');
+  const row=await q1(`SELECT * FROM password_resets WHERE token_hash=? AND used_at IS NULL ORDER BY id DESC LIMIT 1`,resetHash(t));
+  if(!row||UPT(row.expires_at)<Date.now())return r.send(page(q,'Link expirat',ui.resetPage({expired:true})));
+  if(p1.length<8)return r.send(page(q,'Parolă nouă',ui.resetPage({token:t,error:'Parola nouă trebuie să aibă minim 8 caractere.'})));
+  if(p1!==p2)return r.send(page(q,'Parolă nouă',ui.resetPage({token:t,error:'Parolele nu coincid. Scrie aceeași parolă în ambele casete.'})));
+  await run(`UPDATE users SET pass=? WHERE id=?`,bcrypt.hashSync(p1,10),row.user_id);
+  await run(`UPDATE password_resets SET used_at=? WHERE user_id=? AND used_at IS NULL`,ts(),row.user_id);
+  if(q.user&&q.user.id===row.user_id)q.session=null;
+  r.redirect('/login?reset=1');
+});
 app.get('/register',async(q,r)=>{
   if(q.user)return r.redirect('/cont');
   r.send(page(q,'Cont nou',ui.registerPage({error:q.query.e?String(q.query.e):''})));
@@ -302,9 +386,13 @@ app.post('/register',async(q,r)=>{
   if(p!==String(q.body.pass2||''))return r.redirect('/register?e='+encodeURIComponent('Parolele nu coincid. Scrie aceeași parolă de două ori.'));
   if(await q1(`SELECT 1 x FROM users WHERE email=?`,e))return r.redirect('/register?e='+encodeURIComponent('Email deja folosit'));
   const id=await ins(`INSERT INTO users(email,name,surname,country,terms_at,pass) VALUES(?,?,?,?,?,?)`,e,(n+' '+sn).slice(0,80),sn,co,ts(),bcrypt.hashSync(p,10));
+  // cont nou = client simplu, fara acces la cursuri sau semnale pana la plata
+  try{await run(`UPDATE users SET role='client' WHERE id=?`,id)}catch(err){}
+  try{await run(`UPDATE users SET sig_gold_until=NULL,sig_platinum_until=NULL WHERE id=?`,id)}catch(err){}
+  try{await run(`DELETE FROM access WHERE user_id=?`,id)}catch(err){}
   q.session.uid=id;tabCookie(q,r);r.redirect('/cont');
 });
-app.get('/login',async(q,r)=>r.send(page(q,'Autentificare',ui.loginPage({error:q.query.e?'Date greșite sau cont blocat':''}))));
+app.get('/login',async(q,r)=>r.send(page(q,'Autentificare',ui.loginPage({error:q.query.e?'Date greșite sau cont blocat':'',ok:q.query.reset==='1'?'Parola a fost schimbată. Intră cu parola nouă.':''}))));
 app.post('/login',async(q,r)=>{
   const k=q.ip,a=att.get(k)||{n:0,t:Date.now()};if(Date.now()-a.t>9e5){a.n=0;a.t=Date.now()}
   if(a.n>=8)return r.status(429).send('Prea multe încercări. Reîncearcă peste 15 minute.');
@@ -362,7 +450,7 @@ app.get('/cursuri/:slug',async(q,r)=>{
   }else{
     buy=`<div class='card' style='padding:22px'><p style='margin:0 0 14px;font-size:13.5px'>Acest curs este gratuit. Deschide-l acum din contul tău.</p><form method='post' action='/acces-gratuit/${c.id}'><button class='btn primary full'>Deschide cursul</button></form></div>`;
   }
-  r.send(page(q,c.title,ui.courseDetail({course:c,own,buy,strat:stratHtml(c)})));
+  r.send(page(q,c.title,ui.courseDetail({course:c,own,buy,strat:own?stratHtml(c):''})));
 });
 app.post('/acces-gratuit/:id',need,async(q,r)=>{
   const c=await q1(`SELECT * FROM courses WHERE id=?`,q.params.id);if(!c)return r.sendStatus(404);
@@ -391,7 +479,7 @@ app.get('/cont',need,async(q,r)=>{
   const cs=await qa(`SELECT c.* FROM courses c JOIN access a ON a.course_id=c.id WHERE a.user_id=? ORDER BY c.sort_order,c.id`,q.user.id);
   const S=await SETS(),active={};
   PLANS.forEach(P=>{if(isAdm(q.user)||UPT(q.user[P.f])>Date.now())active[P.k]=q.user[P.f]});
-  r.send(page(q,'Contul meu',ui.accountPage({user:q.user,courses:cs,S,plans:PLANS,active,paid:q.query.platit==='1'})));
+  r.send(page(q,'Contul meu',ui.accountPage({user:q.user,courses:cs,S,plans:PLANS,active,paid:q.query.platit==='1',passOk:q.query.parola==='1',passErr:q.query.m?String(q.query.m):''})));
 });
 app.post('/cont/profil',need,express.urlencoded({extended:false}),async(q,r)=>{
   const name=String(q.body.name||'').trim().slice(0,60);
@@ -407,11 +495,20 @@ app.post('/cont/profil',need,express.urlencoded({extended:false}),async(q,r)=>{
   await run(`UPDATE users SET name=COALESCE(NULLIF(?,''),name),avatar_url=? WHERE id=?`,name,avatar,q.user.id);
   r.redirect('/cont');
 });
+app.post('/cont/parola',need,async(q,r)=>{
+  const cur=String(q.body.current||''),p1=String(q.body.pass||''),p2=String(q.body.pass2||'');
+  if(!bcrypt.compareSync(cur,q.user.pass))return r.redirect('/cont?m='+encodeURIComponent('Parola actuală nu este corectă.'));
+  if(p1.length<8)return r.redirect('/cont?m='+encodeURIComponent('Parola nouă trebuie să aibă minim 8 caractere.'));
+  if(p1!==p2)return r.redirect('/cont?m='+encodeURIComponent('Parolele noi nu coincid. Scrie aceeași parolă în ambele casete.'));
+  await run(`UPDATE users SET pass=? WHERE id=?`,bcrypt.hashSync(p1,10),q.user.id);
+  r.redirect('/cont?parola=1');
+});
 app.get('/curs/:slug',need,async(q,r)=>{
   const c=await getCourse(q.params.slug);if(!c)return r.sendStatus(404);
   if(q.query.sess)await verifySess(q);
   const own=await hasCourse(q.user,c.id);
   if(!own)return r.redirect('/cursuri/'+(c.slug||c.id));
+  // doar cine are acces primeste strategia si video-ul
   r.send(page(q,c.title,ui.coursePlayer({course:c,strat:stratHtml(c),video:ui.videoBox(c.video_url,c.title)})));
 });
 app.get('/live',need,async(q,r)=>{
@@ -653,6 +750,28 @@ app.post('/chat/mute/:uid',need,adm,async(q,r)=>{
   }
   return fin();
 });
+/* un fisier media se vede doar daca ai dreptul pe el: curs cumparat, poza din chat sau avatar */
+const mediaIn=async(u,id,tables)=>{
+  const want='/media/'+String(id);
+  for(const t of tables){
+    const rows=await qa(t[0],...t[1]);
+    if(rows.some(c=>String(c.video_url||'').split(/\s+/).some(x=>x===want)))return true;
+  }
+  return false;
+};
+const canSeeMedia=async(u,id)=>{
+  if(!u)return false;
+  if(isAdm(u))return true;
+  const mid=String(id);
+  if(String(u.avatar_url||'').indexOf('/media/'+mid)>=0)return true;
+  const msg=await q1(`SELECT channel FROM messages WHERE image=? AND deleted=0 LIMIT 1`,'/media/'+mid);
+  if(msg){const k=chatChannel(msg.channel).k;if(!isSigChannel(k)||sigOn(u))return true}
+  if(await mediaIn(u,mid,[[`SELECT c.video_url FROM courses c JOIN access a ON a.course_id=c.id WHERE a.user_id=?`,[u.id]]]))return true;
+  if(await mediaIn(u,mid,[[`SELECT video_url FROM courses WHERE COALESCE(price,0)=0 AND published=1`,[]]]))return true;
+  // copertile de curs nu sunt continut de plata
+  if(await mediaIn(u,mid,[[`SELECT cover_url AS video_url FROM courses WHERE published=1`,[]]]))return true;
+  return false;
+};
 const mtOk=m=>/^(image|video)\/[a-z0-9.+-]+$/i.test(String(m||''));
 const mimeOfName=f=>{const s=String(f||'');return /\.(mp4|m4v)$/i.test(s)?'video/mp4':/\.webm$/i.test(s)?'video/webm':/\.mov$/i.test(s)?'video/quicktime':/\.jpe?g$/i.test(s)?'image/jpeg':/\.png$/i.test(s)?'image/png':/\.gif$/i.test(s)?'image/gif':/\.webp$/i.test(s)?'image/webp':''};
 const sniffMime=b=>{if(!b||b.length<12)return '';const s=b.slice(0,12).toString('latin1');if(s.slice(4,8)==='ftyp')return 'video/mp4';if(b[0]===0x1a&&b[1]===0x45&&b[2]===0xdf&&b[3]===0xa3)return 'video/webm';if(b[0]===0xff&&b[1]===0xd8)return 'image/jpeg';if(b[0]===0x89&&s.slice(1,4)==='PNG')return 'image/png';if(s.slice(0,3)==='GIF')return 'image/gif';if(s.slice(0,4)==='RIFF'&&s.slice(8,12)==='WEBP')return 'image/webp';return ''};
@@ -660,6 +779,7 @@ app.get('/media/:id',need,async(q,r)=>{
   const m=await q1(`SELECT id,name,mime,size FROM media WHERE id=?`,q.params.id);
   const size=m?+m.size||0:0;
   if(!m||!size)return r.sendStatus(404);
+  if(!(await canSeeMedia(q.user,q.params.id)))return r.sendStatus(403);
   const MAX=6*1024*1024;
   let start=0,end=size-1,code=200;
   const mm=/bytes=(\d*)-(\d*)/.exec(String(q.headers.range||''));
@@ -774,6 +894,7 @@ app.get('/admin',need,adm,async(q,r)=>{
     ],
     quick:[
       {t:'Adaugă curs',href:'/admin/curs/nou',i:'▤'},
+      {t:'Trimite email',href:'/admin/email',i:'✉'},
       {t:'Chat semnale',href:'/admin/semnale',i:'⟠'},
       {t:'Cupon nou',href:'/admin/cupoane',i:'%'},
       {t:'Clienți și acces',href:'/admin/clienti',i:'◎'},
@@ -898,6 +1019,46 @@ app.post('/admin/promo',need,adm,async(q,r)=>{
   await setS('promo_link',String(q.body.promo_link||'').trim().slice(0,200));
   await setS('promo_link_label',String(q.body.promo_link_label||'').trim().slice(0,40));
   r.redirect('/admin/promo');
+});
+app.get('/admin/email',need,adm,async(q,r)=>{
+  const us=await qa(`SELECT id,name,email,role,sig_gold_until,sig_platinum_until FROM users ORDER BY COALESCE(name,email)`);
+  const logs=await qa(`SELECT * FROM email_log ORDER BY id DESC LIMIT 25`);
+  const errs=await qa(`SELECT to_addr,error,created_at FROM email_log WHERE status='eroare' ORDER BY id DESC LIMIT 6`);
+  r.send(page(q,'Email clienți',ui.adminEmail({users:us,senders:mailSenders(),domain:mailDomain(),hasKey:!!mailKey(),selected:q.query.u||'',logs,errs,sent:+q.query.trimis||0,failed:+q.query.erori||0,error:q.query.e?String(q.query.e):''})));
+});
+app.post('/admin/email',need,adm,async(q,r)=>{
+  const from=String(q.body.from||'').toLowerCase();
+  const subject=String(q.body.subject||'').trim().slice(0,150);
+  const body=String(q.body.body||'').trim().slice(0,20000);
+  const one=String(q.body.to||'all')==='one';
+  if(!mailSenders().includes(from))return r.redirect('/admin/email?e='+encodeURIComponent('Alege una dintre adresele de expeditor.')+(one&&q.body.user_id?'&u='+encodeURIComponent(q.body.user_id):''));
+  if(!subject)return r.redirect('/admin/email?e='+encodeURIComponent('Scrie un subiect pentru email.'));
+  if(!body)return r.redirect('/admin/email?e='+encodeURIComponent('Scrie mesajul emailului.'));
+  if(!mailKey())return r.redirect('/admin/email?e='+encodeURIComponent('Lipsește RESEND_API_KEY din variabilele de mediu (Vercel → Settings → Environment Variables).'));
+  let recips=[];
+  if(one){
+    const uid=+q.body.user_id||0;
+    const u=uid?await q1(`SELECT id,email,name FROM users WHERE id=?`,uid):null;
+    if(!u||!/^\S+@\S+\.\S+$/.test(String(u.email||'')))return r.redirect('/admin/email?e='+encodeURIComponent('Alege clientul căruia vrei să îi trimiți emailul.'));
+    recips=[u];
+  }else{
+    recips=(await qa(`SELECT id,email,name FROM users WHERE COALESCE(blocked,0)=0 AND COALESCE(role,'client')<>'admin' AND email IS NOT NULL AND email<>'' ORDER BY id LIMIT 400`)).filter(u=>/^\S+@\S+\.\S+$/.test(String(u.email||'')));
+    if(!recips.length)return r.redirect('/admin/email?e='+encodeURIComponent('Nu există clienți cu adresă de email validă.'));
+  }
+  const myMail=String(q.user.email||'').toLowerCase();
+  if(q.body.cc==='1'&&myMail&&!recips.some(u=>String(u.email||'').toLowerCase()===myMail)){
+    recips=recips.concat([{id:q.user.id,email:q.user.email,name:q.user.name}]);
+  }
+  const html=mailHtml(body,{footer:'Ai primit acest email de la echipa The Funded Diaries pentru că ai cont pe thefundeddiaries.com.'});
+  const list=recips.map(u=>({from:mailFrom(from),to:[u.email],subject,text:body,html,reply_to:from+'@'+mailDomain()}));
+  const results=await sendMailBatch(list);
+  let ok=0,bad=0;
+  for(let i=0;i<recips.length;i++){
+    const res=results[i]||{ok:false,error:'Fără răspuns de la Resend.'};
+    if(res.ok)ok++;else bad++;
+    try{await logMail(recips[i].id,from+'@'+mailDomain(),recips[i].email,subject,res.ok?'trimis':'eroare',res.ok?'':res.error)}catch(e){console.error('email_log:',e.message)}
+  }
+  r.redirect('/admin/email?trimis='+ok+'&erori='+bad);
 });
 app.get('/promo',async(q,r)=>{
   const S=await SETS();
