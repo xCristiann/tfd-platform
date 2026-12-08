@@ -148,6 +148,8 @@ const adm=(q,r,n)=>isAdm(q.user)?n():r.status(403).send('Interzis');
 const sigGold=u=>!!(u&&UPT(u.sig_gold_until)>Date.now());
 const sigPlat=u=>!!(u&&UPT(u.sig_platinum_until)>Date.now());
 const sigOn=u=>!!(u&&(isAdm(u)||sigGold(u)||sigPlat(u)));
+/* acces pe planul exact: chatul Gold doar pentru Gold, Platinum doar pentru Platinum */
+const sigAccess=(u,k)=>!!u&&(isAdm(u)||(String(k)==='sig-platinum'?sigPlat(u):sigGold(u)));
 const muted=u=>!!(u&&UPT(u.muted_until)>Date.now());
 const hasCourse=async(u,c)=>!!(u&&(isAdm(u)||await q1(`SELECT 1 x FROM access WHERE user_id=? AND course_id=?`,u.id,c)));
 const courseUrl=c=>'/cursuri/'+String(c.slug||c.id);
@@ -295,11 +297,35 @@ const mailSenders=()=>{
 };
 const mailName=l=>({contact:'The Funded Diaries',support:'Suport The Funded Diaries',risk:'Risk · The Funded Diaries',cristian:'Cristian · The Funded Diaries'}[l]||'The Funded Diaries');
 const mailFrom=l=>mailName(l)+' <'+l+'@'+mailDomain()+'>';
+/* sablonul de email: tabel pe 600px, antet inchis cu logo, card alb, buton coral */
+const MAIL_SITE='https://www.thefundeddiaries.com';
+const MAIL_FONT="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif";
 const mailHtml=(text,o)=>{
   o=o||{};
-  const body=String(text||'').split(/\n{2,}/).map(p=>`<p style="margin:0 0 14px">${esc(p).replace(/\n/g,'<br>')}</p>`).join('');
-  const btn=o.url?`<p style="margin:24px 0"><a href="${esc(o.url)}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#FF6B6B;color:#ffffff;text-decoration:none;font-weight:600">${esc(o.label||'Deschide')}</a></p>`:'';
-  return `<!doctype html><html lang="ro"><body style="margin:0;padding:0;background:#f6f4f2"><div style="max-width:560px;margin:0 auto;padding:32px 22px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.65;color:#1c1a1f"><p style="font-family:Georgia,serif;font-size:20px;margin:0 0 22px">The Funded Diaries</p>${body}${btn}<p style="margin:26px 0 0;padding-top:16px;border-top:1px solid #e6e1dd;font-size:12px;color:#8a8590">${esc(o.footer||'Ai primit acest email de la echipa The Funded Diaries.')}</p></div></body></html>`;
+  const f=MAIL_FONT,url=String(o.url||'');
+  const pre=String(o.pre||String(text||'').replace(/\s+/g,' ').trim().slice(0,120));
+  const paras=String(text||'').split(/\n{2,}/).filter(p=>p.trim()).map(p=>`<p style="margin:0 0 16px;font-family:${f};font-size:15px;line-height:1.75;color:#2B2733">${esc(p).replace(/\n/g,'<br>')}</p>`).join('');
+  const kicker=o.kicker?`<p style="margin:0 0 12px;font-family:'Courier New',monospace;font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:#B4564F">${esc(o.kicker)}</p>`:'';
+  const btn=url?`<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 0"><tr><td align="center" bgcolor="#F0555A" style="border-radius:999px"><a href="${esc(url)}" style="display:inline-block;padding:15px 34px;font-family:${f};font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:999px">${esc(o.label||'Deschide platforma')}</a></td></tr></table>
+<p style="margin:18px 0 0;font-family:${f};font-size:12px;line-height:1.7;color:#9A939E">Dacă butonul nu funcționează, copiază linkul în browser:<br><a href="${esc(url)}" style="color:#C24A4F;text-decoration:none;word-break:break-all">${esc(url)}</a></p>`:'';
+  return `<!doctype html><html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.subject||'The Funded Diaries')}</title></head>
+<body style="margin:0;padding:0;background:#F3F0EC;-webkit-text-size-adjust:100%">
+<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;color:#F3F0EC">${esc(pre)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F3F0EC"><tr><td align="center" style="padding:30px 14px 40px">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid #E8E1DA;border-radius:18px;overflow:hidden">
+<tr><td bgcolor="#14101A" style="padding:26px 32px;border-bottom:3px solid #F0555A" align="left">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td align="left"><a href="${MAIL_SITE}" style="text-decoration:none;display:block"><span style="font-family:Georgia,'Times New Roman',serif;font-size:22px;line-height:1.2;color:#ffffff;letter-spacing:.01em">The Funded Diaries</span><span style="display:block;padding-top:6px;font-family:'Courier New',monospace;font-size:9.5px;letter-spacing:.2em;text-transform:uppercase;color:#8F879B">Dow Jones · Educație și semnale</span></a></td>
+<td align="right" style="white-space:nowrap"><span style="display:inline-block;padding:7px 13px;border:1px solid #3A3346;border-radius:999px;font-family:'Courier New',monospace;font-size:10px;letter-spacing:.18em;color:#FFC857">TFD</span></td>
+</tr></table></td></tr>
+<tr><td style="padding:34px 32px 30px">${kicker}${paras}${btn}</td></tr>
+<tr><td bgcolor="#FBF8F5" style="padding:22px 32px 26px;border-top:1px solid #EFE9E2">
+<p style="margin:0 0 10px;font-family:${f};font-size:12.5px;line-height:1.7;color:#8A8390">${esc(o.footer||'Ai primit acest email de la echipa The Funded Diaries.')}</p>
+<p style="margin:0;font-family:${f};font-size:12.5px;line-height:1.7"><a href="${MAIL_SITE}" style="color:#B4564F;text-decoration:none">thefundeddiaries.com</a> <span style="color:#D9D2CA">·</span> <a href="${MAIL_SITE}/cursuri" style="color:#B4564F;text-decoration:none">Cursuri</a> <span style="color:#D9D2CA">·</span> <a href="mailto:contact@${mailDomain()}" style="color:#B4564F;text-decoration:none">contact@${mailDomain()}</a></p>
+</td></tr>
+</table>
+<p style="margin:18px 0 0;font-family:${f};font-size:11px;line-height:1.6;color:#A29A92;text-align:center">© ${new Date().getUTCFullYear()} The Funded Diaries. Toate drepturile rezervate.</p>
+</td></tr></table></body></html>`;
 };
 const mailError=j=>{const e=(j&&(j.error||j))||{};return String((e&&e.message)||(j&&j.message)||'Eroare Resend').replace(/\s+/g,' ').slice(0,240)};
 const sendMailBatch=async list=>{
@@ -344,7 +370,7 @@ app.post('/forgot',async(q,r)=>{
     await run(`INSERT INTO password_resets(user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?)`,u.id,resetHash(tok),ts(new Date(Date.now()+36e5)),ts());
     const url=baseUrl(q)+'/reset?token='+tok;
     const text='Salut'+(u.name?', '+u.name:'')+'!\n\nAi cerut resetarea parolei pentru contul tău The Funded Diaries.\nApasă butonul de mai jos și alege o parolă nouă. Linkul este valabil o oră și poate fi folosit o singură dată.\n\nDacă nu ai cerut tu resetarea, ignoră acest email. Parola rămâne neschimbată.';
-    const res=await sendMailBatch([{from:mailFrom('contact'),to:[u.email],subject:'Resetarea parolei · The Funded Diaries',text,html:mailHtml(text,{url,label:'Alege parola nouă',footer:'Ai primit acest email pentru că ai cerut resetarea parolei contului tău. Dacă nu ai cerut tu, ignoră mesajul.'}),reply_to:'contact@'+mailDomain()}]);
+    const res=await sendMailBatch([{from:mailFrom('contact'),to:[u.email],subject:'Resetarea parolei · The Funded Diaries',text,html:mailHtml(text,{url,label:'Alege parola nouă',kicker:'Securitatea contului',subject:'Resetarea parolei · The Funded Diaries',footer:'Ai primit acest email pentru că ai cerut resetarea parolei contului tău. Dacă nu ai cerut tu, ignoră mesajul.'}),reply_to:'contact@'+mailDomain()}]);
     try{await logMail(u.id,'contact@'+mailDomain(),u.email,'Resetarea parolei',res[0]&&res[0].ok?'trimis':'eroare',res[0]&&res[0].ok?'':(res[0]&&res[0].error)||'')}catch(err){}
   }
   r.redirect('/forgot?trimis=1');
@@ -588,6 +614,8 @@ const chatData=async(q,ch)=>{
   const isAdmin=isAdm(q.user),isSig=isSigChannel(ch.k);
   const us=await qa(`SELECT u.id,u.name,u.email,u.role,u.sig_gold_until,u.sig_platinum_until,u.muted_until,u.muted_reason,u.avatar_url,(SELECT string_agg(c.title,'|') FROM access a JOIN courses c ON c.id=a.course_id WHERE a.user_id=u.id) titles FROM users u ORDER BY u.id`);
   const byId={};us.forEach(u=>byId[u.id]=u);
+  // în chatul de semnale apar doar membrii planului respectiv (+ echipa)
+  const sideUs=isSig?us.filter(u=>sigAccess(u,ch.k)):us;
   const rows=(await qa(`SELECT m.id,m.body,m.created_at,m.user_id,m.parent_id,m.image,m.pinned FROM messages m WHERE m.deleted=0 AND COALESCE(m.channel,'general')=? ORDER BY m.id DESC LIMIT 200`,ch.k)).reverse();
   const rids=rows.map(m=>m.id);
   const reactions=rids.length?await qa(`SELECT message_id,emoji,user_id FROM message_reactions WHERE message_id IN (${rids.map((_,i)=>'$'+(i+1)).join(',')})`,...rids):[];
@@ -599,7 +627,7 @@ const chatData=async(q,ch)=>{
   const pin=await q1(`SELECT m.id,m.body,m.image,m.user_id,u.name,u.email FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.deleted=0 AND COALESCE(m.channel,'general')=? AND m.pinned=1 ORDER BY m.pinned_at DESC,m.id DESC LIMIT 1`,ch.k);
   const initials=u=>String((u.name||u.email||'C')[0]||'C').toUpperCase();
   const avatarHtml=(u,size=40)=>{const url=u&&u.avatar_url;if(url)return `<img src="${esc(url)}" class="dc-av-img" alt="" width="${size}" height="${size}">`;const c=(u&&chatRanks(u)[0].c)||'#5865F2';return `<div class="dc-av" style="background:${c}">${esc(initials(u||{}))}</div>`;};
-  const sorted=us.slice().sort((a,b)=>chatScore(b)-chatScore(a)||String(a.name||a.email).localeCompare(String(b.name||b.email)));
+  const sorted=sideUs.slice().sort((a,b)=>chatScore(b)-chatScore(a)||String(a.name||a.email).localeCompare(String(b.name||b.email)));
   const side=sorted.map(u=>{
     const rl=chatRanks(u),off=muted(u);
     const av=u.avatar_url?`<img src="${esc(u.avatar_url)}" class="dc-side-av" alt="">`:`<div class="dc-side-av dc-av" style="background:${rl[0].c}">${esc(initials(u))}</div>`;
@@ -622,7 +650,7 @@ const chatData=async(q,ch)=>{
     const reactionsHtml=pills?`<div class="rx-row">${pills}</div>`:'';
     const replyHtml=parent?`<div class="msg-reply" data-goto="${parent.id}" title="Vezi mesajul"><span class="reply-icon">↩</span><span class="reply-name">${esc(parent.name||parent.email||'Client')}</span><span class="reply-body">${esc(String(parent.body||'').slice(0,90))||(parent.image?'Dovadă foto':'')}</span></div>`:'';
     const imgHtml=m.image?`<a class="msg-img" href="${esc(m.image)}" target="_blank" rel="noopener"><img src="${esc(m.image)}" alt="Dovadă foto" loading="lazy"></a>`:'';
-    const timeStr=esc(String(m.created_at||'').slice(11,16));
+    const timeStr=esc(ui.roClock(m.created_at));
     const acts=`<button type="button" class="msg-act" data-act="reply" data-id="${m.id}" title="Răspunde">↩</button><button type="button" class="msg-act" data-act="react" data-id="${m.id}" title="Reacție">😊</button>${isAdmin?`<button type="button" class="msg-act" data-act="pin" data-id="${m.id}" title="${m.pinned?'Anulează fixarea':'Fixează mesajul'}">${m.pinned?'📌':'📍'}</button><button type="button" class="msg-act" data-act="mod" data-uid="${m.user_id}" data-name="${esc(u.name||u.email||'Client')}" data-muted="${muted(u)?1:0}" title="Moderare">⚙</button><button type="button" class="msg-act" data-act="del" data-id="${m.id}" title="Șterge">🗑</button>`:''}`;
     if(grouped){
       return `<div class="msg compact${me?' me':''}${m.pinned?' pinned':''}" data-id="${m.id}" id="m${m.id}">
@@ -650,13 +678,13 @@ const chatData=async(q,ch)=>{
   }).join('');
   const empty=isSig?'Nicio actualizare încă.':ch.k==='profituri'?'Niciun rezultat încă. Încarcă primul screenshot.':'Niciun mesaj încă. Scrie primul!';
   const list=bubbles||`<div class="dc-empty">${empty}</div>`;
-  return {list,hash:h32(list),side,pinned:pinnedHtml,emo,members:us.length,count:rows.length,canWrite:!muted(q.user)&&(!isSig||isAdmin),channel:ch.k};
+  return {list,hash:h32(list),side,pinned:pinnedHtml,emo,members:sideUs.length,count:rows.length,canWrite:!muted(q.user)&&(!isSig||isAdmin),channel:ch.k};
 };
 const isXhr=q=>q.get('x-partial')==='1'||String(q.query.p||'')==='1';
 app.get('/chat',need,async(q,r)=>{
   const ch=chatChannel(q.query.c);
   if(isSigChannel(ch.k)){
-    if(!isAdm(q.user)&&!sigOn(q.user))return r.redirect('/semnale');
+    if(!sigAccess(q.user,ch.k))return r.redirect('/semnale');
     if(isXhr(q))return r.json(await chatData(q,ch));
     return r.redirect('/semnale/'+ch.k.slice(4));
   }
@@ -675,7 +703,7 @@ app.post('/chat',need,async(q,r)=>{
     const wait=last?cfg.slow-Math.floor((Date.now()-UPT(last.created_at))/1000):0;
     if(wait>0)return isXhr(q)?r.status(429).json({err:'Mod lent: poți scrie din nou în '+wait+' '+(wait===1?'secundă':'secunde')+'.'}):r.redirect(back);
   }
-  if(muted(q.user))return isXhr(q)?r.status(403).json({err:'Ai chat-ul oprit până la '+(q.user.muted_until||'')+' UTC.'}):r.redirect(back);
+  if(muted(q.user))return isXhr(q)?r.status(403).json({err:'Ai chat-ul oprit până la '+(ui.roDT(q.user.muted_until)||'')+' (ora României).'}):r.redirect(back);
   const b=String(q.body.body||'').trim().slice(0,1000);
   const img=mediaUrl(q.body.image);
   const replyTo=+q.body.reply_to||null;
@@ -765,7 +793,7 @@ const canSeeMedia=async(u,id)=>{
   const mid=String(id);
   if(String(u.avatar_url||'').indexOf('/media/'+mid)>=0)return true;
   const msg=await q1(`SELECT channel FROM messages WHERE image=? AND deleted=0 LIMIT 1`,'/media/'+mid);
-  if(msg){const k=chatChannel(msg.channel).k;if(!isSigChannel(k)||sigOn(u))return true}
+  if(msg){const k=chatChannel(msg.channel).k;if(!isSigChannel(k)||sigAccess(u,k))return true}
   if(await mediaIn(u,mid,[[`SELECT c.video_url FROM courses c JOIN access a ON a.course_id=c.id WHERE a.user_id=?`,[u.id]]]))return true;
   if(await mediaIn(u,mid,[[`SELECT video_url FROM courses WHERE COALESCE(price,0)=0 AND published=1`,[]]]))return true;
   // copertile de curs nu sunt continut de plata
@@ -1049,7 +1077,7 @@ app.post('/admin/email',need,adm,async(q,r)=>{
   if(q.body.cc==='1'&&myMail&&!recips.some(u=>String(u.email||'').toLowerCase()===myMail)){
     recips=recips.concat([{id:q.user.id,email:q.user.email,name:q.user.name}]);
   }
-  const html=mailHtml(body,{footer:'Ai primit acest email de la echipa The Funded Diaries pentru că ai cont pe thefundeddiaries.com.'});
+  const html=mailHtml(body,{subject,kicker:'Mesaj de la echipa The Funded Diaries',footer:'Ai primit acest email de la echipa The Funded Diaries pentru că ai cont pe thefundeddiaries.com.'});
   const list=recips.map(u=>({from:mailFrom(from),to:[u.email],subject,text:body,html,reply_to:from+'@'+mailDomain()}));
   const results=await sendMailBatch(list);
   let ok=0,bad=0;
